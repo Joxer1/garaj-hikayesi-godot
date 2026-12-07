@@ -57,3 +57,8 @@ Dört yeni [MakeHuman CC0](https://www.makehumancommunity.org/about/license.html
 Eski sarı çizgiler yerine 12 gözlü gömülü döküm drenaj eklendi; geometri tek ağda birleştirildi. [Poly Haven Metal Plate 02](https://polyhaven.com/a/metal_plate_02) CC0 doku kullanıldı.
 
 Duvarlar [Plastered Wall 04](https://polyhaven.com/a/plastered_wall_04) ile dünya ölçüsünde kaplandı. Kirişler ve cam profilleri aşınmış metal dokusuna sahip; cam fitilleri ayrı tek ağda. [Mounted Fluorescent Lights](https://polyhaven.com/a/mounted_fluorescent_lights) CC0 modellerinden tek varyant kullanılır; ek gerçek zamanlı gölge açılmadı.
+
+
+## 0.5.0 önizleme: yeni menü ve Galeri OS
+
+`DENEME.md` yerel tarayıcı, gerçek iki oyunculu oda ve test adımlarını açıklar. Üretimdeki 0.4.2 ayrıdır; bu kaynak dalı Pages’i değiştirmez. Yeni menü Godot Web çıktısını tek iframe'de gösterir. Ofis bilgisayarını açınca 3B çizim durur ve HTML arayüz kullanılır; çıkınca oyun görünümü yeniden çizilir. Monitör, kasa ve giriş cihazı lisansları `assets/office_sources.md` içinde. Oda sunucusu için `server/README.md` dosyasına bakın.

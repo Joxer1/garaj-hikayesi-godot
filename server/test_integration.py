@@ -40,6 +40,58 @@ async def event(ws,kind,predicate=lambda _:True):
     raise AssertionError(f"no {kind} event")
 
 class EndToEnd(unittest.IsolatedAsyncioTestCase):
+    async def test_office_lock_and_shared_listing(self):
+        a,b=[guest() for _ in range(2)]
+        ta,tb=[x["token"] for x in (a,b)]
+        ua,ub=[x["user"]["id"] for x in (a,b)]
+        r=request("/rooms",{"name":"Ofis Testi","mode":"economy","map":"showroom","limit":2},ta)["room"]["id"]
+        room=f"/rooms/{r}"
+        request(room+"/join",{},tb)
+        request(room+"/start",{},ta)
+        async with websockets.connect(ticket(r,ta)) as wa:
+            async with websockets.connect(ticket(r,tb)) as wb:
+                async def emit(w,kind,**fields):
+                    await w.send(json.dumps({"type":kind,**fields}))
+                async def error(w,code):
+                    self.assertEqual((await event(w,"error"))["error"],code)
+                await emit(wa,"office_enter",user_id=ub)
+                for w in (wa,wb):
+                    self.assertEqual((await event(w,"office"))["user_id"],ua)
+                self.assertEqual(request(room,token=tb)["room"]["office_user_id"],ua)
+                await emit(wb,"office_enter")
+                await error(wb,"office_in_use")
+                await emit(wb,"office_exit")
+                await error(wb,"not_office_user")
+                listing={"car_id":"city","title":"Bakımlı Şehir Aracı","description":"Galeri vitrini",
+                         "price":8000,"mileage":1200,"year":2024,"condition":"Temiz"}
+                await emit(wb,"office_listing_create",**listing)
+                await error(wb,"not_office_user")
+                await emit(wa,"office_listing_create",**listing)
+                await error(wa,"not_owned")
+                await emit(wa,"buy",car_id="city")
+                await event(wa,"room",lambda m:"city" in m["room"]["state"]["cars"])
+                await emit(wa,"office_listing_create",**{**listing,"price":True})
+                await error(wa,"invalid_listing")
+                await emit(wa,"office_listing_create",**listing)
+                state=(await event(wb,"room",lambda m:m["room"]["state"]["listings"]))["room"]["state"]
+                self.assertEqual(state["listings"][0]["price"],8000)
+                self.assertEqual(state["money"],17800)
+                await emit(wa,"office_exit")
+                self.assertEqual((await event(wb,"office"))["user_id"],"")
+                await emit(wb,"office_enter")
+                self.assertEqual((await event(wa,"office",lambda m:m["user_id"]==ub))["user_id"],ub)
+                await emit(wb,"office_listing_remove",car_id="city")
+                await event(wb,"room",lambda m:not m["room"]["state"]["listings"] and m["room"]["office_user_id"]==ub)
+                await emit(wb,"office_listing_create",**listing)
+                await event(wb,"room",lambda m:m["room"]["state"]["listings"])
+            self.assertEqual((await event(wa,"office",lambda m:m["user_id"]==""))["user_id"],"")
+            self.assertEqual(request(room,token=ta)["room"]["office_user_id"],"")
+            await emit(wa,"sell",car_id="city",resale=99999)
+            state=(await event(wa,"room",lambda m:m["room"]["state"]["sales"]==1))["room"]["state"]
+            self.assertEqual(state["money"],23800)
+            self.assertEqual(state["listings"],[])
+            request(room+"/close",{},ta)
+
     async def test_two_clients(self):
         a,b,c=[guest() for _ in range(3)]
         ta,tb,tc=[x["token"] for x in (a,b,c)]

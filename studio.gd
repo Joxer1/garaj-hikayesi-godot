@@ -15,6 +15,7 @@ var measure := 0.0
 var yaw := 0.0
 var pitch := 0.0
 var drag_id := -1
+var mouse_lock_time := 0
 var angle_button: Button
 var light_button: Button
 var reflect_button: Button
@@ -95,6 +96,18 @@ var peers := {}
 var peer_anim := {}
 var peer_goal := {}
 var vehicle_goal := {}
+const OFFICE_BASE := Vector3(1.20,.915,-4.24)
+const OFFICE_SCREEN := Vector3(1.20,1.213,-4.192)
+var office_camera: Camera3D
+var office_hint: Label
+var office_tween: Tween
+var office_user := ""
+var office_active := false
+var office_area_near := false
+var office_hint_timer := 0.0
+var office_screen_mat: StandardMaterial3D
+var office_wall: ORMMaterial3D
+var office_busy_until := 0
 
 func _ready() -> void:
     Engine.max_fps = 0 # The browser refresh cadence remains in charge on Web.
@@ -110,9 +123,9 @@ func _ready() -> void:
     is_mobile = get_viewport().get_visible_rect().size.aspect() < 0.95
     if OS.has_feature("web"):
         is_mobile = bool(JavaScriptBridge.eval("matchMedia('(pointer: coarse)').matches"))
+    managed = OS.has_feature("web") and bool(JavaScriptBridge.eval("Boolean(window.garajManaged)"))
     setup_interface()
     apply_quality(not is_mobile)
-    managed = OS.has_feature("web") and bool(JavaScriptBridge.eval("Boolean(window.garajManaged)"))
     if managed:
         setup_front_camera()
         show_front()
@@ -277,6 +290,7 @@ func build_room() -> void:
     var wood := orm("Wood",Vector3(1.46,1.15,1.0),0.46)
     var ceiling := orm("Wood",Vector3(1.05,1.85,1),.48,Color("#94a2ad"))
     var wall := orm("GalleryPlaster",Vector3.ONE,.44,Color("#d4d2ca"))
+    office_wall = wall
     var worn := orm("GalleryPlaster",Vector3.ONE,.49,Color("#788486"))
     var steel := orm("DrainIron",Vector3(.95,.95,1),.45,Color("#757f83"),.53)
     steel.metallic = .55
@@ -366,7 +380,7 @@ func build_room() -> void:
     add_child(carpet)
 
     prop("res://assets/WorkDesk.glb",Vector3(.77,.004,-4.08),.91,0.0)
-    prop("res://assets/RetroScreen.glb",Vector3(1.36,.916,-4.30),.40,-8.0)
+    setup_office_props()
     prop("res://assets/FileCabinet.glb",Vector3(2.64,.006,-5.08),1.74,0.0)
     var ivory := simple(Color("#b8a788"),0.53)
     # Ready-made photogrammetry/PBR pieces, kept at real-world scale.
@@ -522,6 +536,91 @@ func prop(path: String, pos: Vector3, height: float, rotate: float, one_variant:
     object.rotation_degrees.y = rotate
     object.position = pos - Vector3(0,bounds.position.y*factor,0)
 
+func setup_office_props() -> void:
+    var packed := load("res://assets/OfficeMonitor.glb") as PackedScene if ResourceLoader.exists("res://assets/OfficeMonitor.glb") else null
+    if packed == null:
+        prop("res://assets/RetroScreen.glb",Vector3(1.36,.916,-4.30),.40,-8.0)
+        return
+    var shell := packed.instantiate() as Node3D
+    shell.name = "Galeri OS monitörü"
+    shell.position = OFFICE_BASE
+    add_child(shell)
+    var screen := shell.find_child("screen",true,false) as MeshInstance3D
+    if screen != null:
+        office_screen_mat = simple(Color.WHITE,.31)
+        var display := preload("res://assets/OfficeGlass.jpg")
+        office_screen_mat.albedo_texture = display
+        office_screen_mat.emission_texture = display
+        office_screen_mat.emission_enabled = true
+        office_screen_mat.emission = Color.WHITE
+        office_screen_mat.emission_energy_multiplier = .42
+        screen.material_override = office_screen_mat
+    for item in [
+        ["res://assets/OfficeInput.glb",Vector3(1.13,.918,-3.85),.034],
+        ["res://assets/OfficeTower.glb",Vector3(1.97,.025,-4.10),.44]
+    ]:
+        if ResourceLoader.exists(item[0]):
+            prop(item[0],item[1],item[2],0.0)
+
+func wants_office() -> bool:
+    if not current_driver_car.is_empty() or not is_instance_valid(player): return false
+    var adjacent := Vector2(player.position.x-OFFICE_BASE.x,player.position.z+3.22).length() < 1.55
+    if not adjacent: return false
+    var to_screen := (OFFICE_SCREEN-view.global_position).normalized()
+    return -view.global_transform.basis.z.dot(to_screen) > .42
+
+func setup_office_camera() -> void:
+    office_camera = Camera3D.new()
+    add_child(office_camera)
+    office_camera.near = .035
+    office_camera.far = 14
+    office_camera.fov = 53
+
+func focus_office() -> void:
+    if office_active or not player_started or not wants_office():
+        link("office-cancel")
+        return
+    office_active = true
+    if not game_online: set_office_user("local")
+    game_pause = true
+    play_controls.hide()
+    Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+    touch_move = Vector2.ZERO
+    player.velocity = Vector3.ZERO
+    if not is_instance_valid(office_camera): setup_office_camera()
+    office_camera.global_transform = view.global_transform
+    office_camera.make_current()
+    if office_tween: office_tween.kill()
+    var target := Transform3D(Basis.IDENTITY,OFFICE_SCREEN + Vector3(0,.009,.57))
+    target = target.looking_at(OFFICE_SCREEN)
+    office_tween = create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+    office_tween.tween_property(office_camera,"global_transform",target,.25)
+    office_tween.tween_property(office_camera,"fov",42.0,.25).from(view.fov)
+    office_tween.finished.connect(func():
+        if office_active: link("office-focused")
+    )
+
+func leave_office() -> void:
+    if not office_active: return
+    office_active = false
+    RenderingServer.render_loop_enabled = true
+    if not game_online: set_office_user("")
+    if office_tween: office_tween.kill()
+    if menu_mode or not player_started: return
+    view.make_current()
+    game_pause = false
+    play_controls.show()
+
+func apply_office_decor(decor: Dictionary) -> void:
+    if office_wall != null:
+        office_wall.albedo_color = Color({"graphite":"#85828e","sand":"#cfb498"}.get(String(decor.get("wall","")),"#d4d2ca"))
+    gallery_tile.albedo_color = Color("#afb4bc") if decor.get("floor","") == "stone" else Color("#f1f2f2")
+    var warm := String(decor.get("lighting",""))
+    if warm == "cool": relight.light_color = Color("#d8e8ff")
+    elif warm == "warm": relight.light_color = Color("#ffb975")
+    else: relight.light_color = Color("#f3c298")
+    relight.light_energy = 1.18 if decor.get("studioLight","") == "installed" else .66
+
 func setup_camera() -> void:
     player = CharacterBody3D.new()
     add_child(player)
@@ -654,11 +753,19 @@ func setup_interface() -> void:
         button.add_theme_font_size_override("font_size",12)
         button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
         ribbon.add_child(button)
+        if managed: button.visible = is_mobile and button == inspect_button
     compact = Label.new()
     compact.add_theme_font_size_override("font_size",13)
     compact.add_theme_color_override("font_color",Color("#f5ddac"))
     compact.position = Vector2(20,18)
     root.add_child(compact)
+    office_hint = Label.new()
+    office_hint.text = "E  ·  Galeri OS"
+    office_hint.position = Vector2(20,45)
+    office_hint.add_theme_color_override("font_color",Color("#ffe1da"))
+    office_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    root.add_child(office_hint)
+    office_hint.hide()
     if is_mobile:
         touch_hint = Label.new()
         touch_hint.text = "✥"
@@ -694,6 +801,13 @@ func _process(delta: float) -> void:
                 if int(play_time*10) % 10 <= 1:
                     link("state",{"state":save_state()})
         render_peers(delta)
+        office_hint_timer += delta
+        if office_hint_timer >= .14:
+            office_hint_timer = 0
+            office_area_near = not choosing and not game_pause and wants_office()
+            office_hint.visible = office_area_near and play_controls.visible
+            if office_area_near:
+                office_hint.text = ("İncele" if is_mobile else "E")+"  ·  Galeri OS" if office_user.is_empty() and Time.get_ticks_msec() > office_busy_until else "Bilgisayar kullanılıyor"
     if choosing or game_pause or not show_tutorial:
         return
     if is_mobile:
@@ -820,9 +934,11 @@ func _unhandled_input(event: InputEvent) -> void:
     elif event is InputEventMouseButton and not is_mobile:
         if event.button_index == MOUSE_BUTTON_LEFT and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
             # Web pointer lock must be requested directly during user input.
+            mouse_lock_time = Time.get_ticks_msec()
             Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
     elif event is InputEventMouseMotion and not is_mobile and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-        turn_camera(event.screen_relative)
+        if Time.get_ticks_msec()-mouse_lock_time > 90:
+            turn_camera(event.screen_relative)
     elif event is InputEventKey and event.pressed and not event.echo:
         var key: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
         if key == int(keys.menu):
@@ -956,10 +1072,16 @@ func start_character_picker() -> void:
         build_avatar(i)
     open_character_picker()
 
+func set_display_cars_visible(value: bool) -> void:
+    for car: Node3D in car_bodies.values():
+        if is_instance_valid(car):
+            car.visible = value
+
 func open_character_picker() -> void:
     if choosing or not is_instance_valid(character_ui):
         return
     choosing = true
+    set_display_cars_visible(false)
     Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
     preview_drag = -1
     move_touch = -1
@@ -1025,6 +1147,7 @@ func finish_character_picker() -> void:
     if not choosing or not is_instance_valid(active_skin):
         return
     choosing = false
+    set_display_cars_visible(true)
     character_ui.hide()
     preview_light.hide()
     active_skin.reparent(player,false)
@@ -1124,9 +1247,11 @@ func show_front() -> void:
     Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
     touch_move = Vector2.ZERO
     choosing = false
+    set_display_cars_visible(true)
     if is_instance_valid(character_ui): character_ui.hide()
     if is_instance_valid(preview_light): preview_light.hide()
     if is_instance_valid(active_skin): active_skin.hide()
+    leave_office()
     play_controls.hide()
     front_camera.make_current()
 
@@ -1186,6 +1311,12 @@ func apply_message(m: Dictionary) -> void:
             owned_cars = source.get("owned",[])
             game_pause = false
             player_started = true
+        "office-focus": focus_office()
+        "office-leave": leave_office()
+        "office-suspend-render":
+            if office_active: RenderingServer.render_loop_enabled = false
+        "office-decor": apply_office_decor(m.get("decor",{}))
+        "office-busy": office_busy_until = Time.get_ticks_msec()+1800
         "pause":
             game_pause = true
             Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -1252,6 +1383,9 @@ func nearest_car() -> String:
     return found
 
 func inspect_nearest() -> void:
+    if wants_office():
+        link("office-request",{"pose":pose_data()})
+        return
     var id := nearest_car()
     if id.is_empty(): link("inventory")
     else: link("inspect",{"car_id":id})
@@ -1322,7 +1456,10 @@ func sync_room(room: Variant, uid: String) -> void:
         for p: String in peers.keys(): peers[p].queue_free()
         peers.clear();peer_anim.clear();peer_goal.clear();vehicle_goal.clear()
         room_id = next
-    if not room is Dictionary: return
+    if not room is Dictionary:
+        set_office_user("")
+        return
+    set_office_user(String(room.get("office_user_id","")))
     owned_cars = room.get("state",{}).get("cars",[])
     var allowed := {}
     for m in room.get("members",[]):
@@ -1354,10 +1491,17 @@ func read_online_event(event: Dictionary) -> void:
     var k := String(event.get("type",""))
     var id := String(event.get("car_id",""))
     var who := String(event.get("user_id",""))
-    if k == "vehicle_enter" and who == my_id:
+    if k == "office":
+        set_office_user(who)
+    elif k == "vehicle_enter" and who == my_id:
         start_drive(id)
     elif k == "vehicle_pose" and who != my_id and car_bodies.has(id):
         vehicle_goal[id] = event
+
+func set_office_user(id: String) -> void:
+    office_user = id
+    if office_screen_mat != null:
+        office_screen_mat.emission_energy_multiplier = .42 if id.is_empty() else .95
 
 func render_peers(delta: float) -> void:
     for id: String in peer_goal:
@@ -1365,7 +1509,7 @@ func render_peers(delta: float) -> void:
         var peer: Node3D = peers[id]
         peer.position = peer.position.lerp(goal.pos,clampf(delta*12,0,1))
         peer.rotation.y = lerp_angle(peer.rotation.y,float(goal.yaw),clampf(delta*12,0,1))
-        stance_ratio(peer,float(goal.crouch),clampf(delta*12,0,1))
+        stance_ratio(peer,.46 if id == office_user else float(goal.crouch),clampf(delta*12,0,1))
         if peer_anim.has(id):
             var anim: AnimationPlayer = peer_anim[id]
             var clip := &"Walk" if goal.walk else &"Idle"

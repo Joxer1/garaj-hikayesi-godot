@@ -7,3 +7,7 @@
 - Gerçek internet oyunu için `server/` ve `public/` aynı HTTPS/WSS sunucusunda servis edilebilir. Alan adını `GARAGE_ORIGINS` içine ekle; SQLite dosyasını kalıcı diskte tut. GitHub Pages tek başına oda sunucusunu çalıştırmaz.
 - ZIP içinde kimlik bilgisi veya kayıt veritabanı yok. Ses ve araç kaynaklarının lisansları `public/audio/LICENSES.md` ve kaynak paketindeki `assets/car_sources.md` içinde.
 - Bu ilk önizlemede NPC trafiği/müşteri ekonomisi, motor/ortam ses paketi ve tarayıcılar arası kayıt eşitleme tamamlanmış değildir.
+
+## Galeri OS
+
+Ofis masasına yaklaş, monitöre bak ve E tuşuna bas (dokunmatikte İncele). ESC veya Bilgisayardan çık ile oyuna dön. Uygulamalar: stok ve çalışma bakiyesi, ilanlar, finans hareketleri, duvar/zemin/aydınlatma. Yerel değişiklikler kayıt dosyasına; oda ilanları ortak oda durumuna yazılır. Aynı oda içinde bilgisayarı bir kişi kullanır. Kredi, NPC teklifleri ve oda kapanışından sonra ortak ilerleme bu sürümde yok.

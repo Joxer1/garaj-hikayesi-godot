@@ -202,7 +202,8 @@ def brief(r):
 def snapshot(r):
     return {**brief(r),"members":[{**u, "connected":uid in r["sockets"]} for uid,u in r["members"].items()],
             "state":{"money":r["money"],"cars":list(r["cars"]),"sales":r["sales"],"level":1+r["sales"]//5,
-                     "owned_cars":[CATALOG[c] for c in r["cars"]]},
+                     "owned_cars":[CATALOG[c] for c in r["cars"]],"listings":list(r["listings"].values())},
+            "office_user_id":r["office_user_id"],
             "poses":list(r["poses"].values()),"vehicles":list(r["vehicles"].values())}
 
 async def send(ws,event):
@@ -217,6 +218,14 @@ async def broadcast(r,event):
 async def state_changed(r):
     r["version"]+=1
     await broadcast(r,{"type":"room","room":{**snapshot(r),"version":r["version"]}})
+
+def release_office(r,uid):
+    if r["office_user_id"]!=uid: return False
+    r["office_user_id"]=""
+    return True
+
+async def office_changed(r):
+    await broadcast(r,{"type":"office","user_id":r["office_user_id"]})
 
 async def disconnect(ws,reason):
     if ws is None: return
@@ -237,8 +246,10 @@ async def depart(r,uid,reason):
     r["members"].pop(uid,None)
     r["offline"].pop(uid,None)
     r["poses"].pop(uid,None)
+    office_released=release_office(r,uid)
     for car,driver in list(r["drivers"].items()):
         if driver==uid: r["drivers"].pop(car,None)
+    if office_released: await office_changed(r)
     await disconnect(socket,reason)
     await state_changed(r)
 
@@ -294,7 +305,8 @@ async def create_room(req:Request,payload:dict=Body(...)):
     rid=uuid4().hex
     r={"id":rid,"name":name,"mode":mode,"map":game_map,"limit":limit,"started":False,"owner_id":uid,
        "salt":salt,"password":hashed,"members":{uid:user},"offline":{uid:time.monotonic()},"sockets":{},
-       "poses":{},"vehicles":{},"drivers":{},"money":START_MONEY,"cars":set(),"sales":0,"banned":set(),"version":0}
+       "poses":{},"vehicles":{},"drivers":{},"money":START_MONEY,"cars":set(),"sales":0,"banned":set(),"version":0,
+       "office_user_id":"","listings":{}}
     rooms[rid]=r
     return {"room":snapshot(r)}
 
@@ -364,6 +376,18 @@ def num(raw, bound):
         raise ValueError("invalid_pose")
     return float(raw)
 
+def listing_field(data,key,maximum,minimum=0):
+    value=data.get(key,"")
+    if not isinstance(value,str) or not minimum<=len(value.strip())<=maximum:
+        raise ValueError("invalid_listing")
+    return value.strip()
+
+def listing_integer(data,key,minimum,maximum):
+    value=data.get(key)
+    if type(value) is not int or not minimum<=value<=maximum:
+        raise ValueError("invalid_listing")
+    return value
+
 @app.websocket("/ws/{rid}")
 async def socket(ws:WebSocket,rid:str):
     origin=ws.headers.get("origin")
@@ -388,13 +412,16 @@ async def socket(ws:WebSocket,rid:str):
     old=r["sockets"].get(uid)
     r["sockets"][uid]=ws
     r["offline"].pop(uid,None)
-    if old: await disconnect(old,"replaced")
+    if old:
+        if release_office(r,uid): await office_changed(r)
+        await disconnect(old,"replaced")
     await state_changed(r)
     last_pose=last_vehicle=0.0
     received=deque()
     try:
         while uid in r["members"] and r["sockets"].get(uid) is ws and rooms.get(rid) is r:
             raw=await ws.receive_text()
+            if r["sockets"].get(uid) is not ws or rooms.get(rid) is not r: break
             now=time.monotonic()
             while received and now-received[0]>=1: received.popleft()
             if len(raw)>8192 or len(received)>=90:
@@ -422,6 +449,20 @@ async def socket(ws:WebSocket,rid:str):
                     if animation in ("idle","walk","run","interact","drive"): event["animation"]=animation
                     r["poses"][uid]=event
                     await broadcast(r,event); continue
+                if kind=="office_enter":
+                    if r["office_user_id"] not in ("",uid): raise ValueError("office_in_use")
+                    if uid in r["drivers"].values(): raise ValueError("vehicle_in_use")
+                    if r["office_user_id"]==uid:
+                        await send(ws,{"type":"office","user_id":uid}); continue
+                    r["office_user_id"]=uid
+                    await office_changed(r)
+                    await state_changed(r)
+                    continue
+                if kind=="office_exit":
+                    if not release_office(r,uid): raise ValueError("not_office_user")
+                    await office_changed(r)
+                    await state_changed(r)
+                    continue
                 car=msg.get("car_id")
                 if not isinstance(car,str) or car not in CATALOG: raise ValueError("invalid_car")
                 offer=CATALOG[car]
@@ -438,12 +479,14 @@ async def socket(ws:WebSocket,rid:str):
                     if car in r["drivers"]: raise ValueError("vehicle_in_use")
                     r["money"]+=offer["resale"]
                     r["cars"].remove(car)
+                    r["listings"].pop(car,None)
                     r["vehicles"].pop(car,None)
                     r["sales"]+=1
                     await state_changed(r)
                 elif kind=="vehicle_enter":
                     if car not in r["cars"]: raise ValueError("not_owned")
                     if car in r["drivers"] or uid in r["drivers"].values(): raise ValueError("vehicle_in_use")
+                    if r["office_user_id"]==uid: raise ValueError("office_in_use")
                     r["drivers"][car]=uid
                     await broadcast(r,{"type":"vehicle_enter","car_id":car,"user_id":uid})
                 elif kind=="vehicle_exit":
@@ -460,6 +503,26 @@ async def socket(ws:WebSocket,rid:str):
                     await broadcast(r,event)
                 elif kind=="interact":
                     await broadcast(r,{"type":"inspect","user_id":uid,"car":offer})
+                elif kind=="office_listing_create":
+                    if r["office_user_id"]!=uid: raise ValueError("not_office_user")
+                    if car not in r["cars"]: raise ValueError("not_owned")
+                    if car in r["listings"]: raise ValueError("already_listed")
+                    r["listings"][car]={
+                        "car_id":car,
+                        "title":listing_field(msg,"title",80,2),
+                        "description":listing_field(msg,"description",500),
+                        "price":listing_integer(msg,"price",1,10_000_000),
+                        "mileage":listing_integer(msg,"mileage",0,2_000_000),
+                        "year":listing_integer(msg,"year",1886,2100),
+                        "condition":listing_field(msg,"condition",40,1),
+                        "published_at":int(time.time()),
+                    }
+                    await state_changed(r)
+                elif kind=="office_listing_remove":
+                    if r["office_user_id"]!=uid: raise ValueError("not_office_user")
+                    if car not in r["listings"]: raise ValueError("listing_not_found")
+                    r["listings"].pop(car)
+                    await state_changed(r)
                 else: raise ValueError("unknown_event")
             except (ValueError,RecursionError) as e:
                 detail=str(e)
@@ -470,8 +533,10 @@ async def socket(ws:WebSocket,rid:str):
         if r["sockets"].get(uid) is ws:
             r["sockets"].pop(uid,None)
             r["offline"][uid]=time.monotonic()
+            office_released=release_office(r,uid)
             for car,driver in list(r["drivers"].items()):
                 if driver==uid: r["drivers"].pop(car,None)
+            if office_released: await office_changed(r)
             await state_changed(r)
 
 # Include after API and websocket routes so that the static frontend cannot

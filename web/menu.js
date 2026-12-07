@@ -16,6 +16,15 @@ const catalog=[
 ];
 let state={owned:[],money:25000,sales:0,play_seconds:0,avatar:0}, slot=null, ready=false, playing=false, currentRoom=null, everPlayed=false, avatarRequest=null, guestName='';
 let lastMembers=null, pending=[];
+let office=null, officeRequest=false, officeWatch=0;
+const showroomOptions=[
+ {category:'decor',key:'wall',value:'graphite',title:'Grafit duvarlar',cost:1200},
+ {category:'decor',key:'wall',value:'sand',title:'Sıcak kireç sıva',cost:1000},
+ {category:'decor',key:'lighting',value:'warm',title:'Sıcak aydınlatma',cost:850},
+ {category:'decor',key:'lighting',value:'cool',title:'Soğuk vitrin ışığı',cost:850},
+ {category:'decor',key:'floor',value:'stone',title:'Duman tonlu zemin',cost:1500},
+ {category:'upgrades',key:'studioLight',value:'installed',title:'Araç fotoğraf ışığı',cost:3500}
+];
 const session=createGuestSession();
 try {guestName=localStorage.getItem('garaj-display-name')||''} catch {}
 const settings=()=>getSettings();
@@ -70,6 +79,7 @@ function panel(name,mode='normal'){
  title.focus({preventScroll:true});
 }
 function home(){
+ if(office||officeRequest) releaseOffice();
  if(playing && !currentRoom && !avatarRequest) manualSave(false);
  avatarRequest=null;
  post('menu');setPlaying(false);rooms?.hide();view.hidden=true;main.hidden=false;showProfile();
@@ -115,6 +125,7 @@ function enter(initial,reset=false){
  state={...initial};everPlayed=true;
  view.hidden=true;main.hidden=true;rooms?.hide();setPlaying(true);
  post('play',{state,reset,multiplayer:Boolean(currentRoom)});
+ post('office-decor',{decor:currentRoom?{}:state.office?.decor||{}});
  applySettings(settings());
 }
 function resumeSave(s){
@@ -145,31 +156,109 @@ function garage(carId){
    d.append(action('Kapat',()=>d.close()));
  });
 }
-function trade(verb,c,dialog){
- if(currentRoom){
-   if(rooms[verb](c.id)){dialog.close();playCue('confirm')}
-   return;
- }
- const owned=new Set(state.owned||[]);
+function storeOffice(next){
+ state.office={...(state.office||{}),...next};
+ if(!currentRoom) manualSave(false);
+}
+function shopTrade(verb,c){
+ if(currentRoom) return rooms[verb](c.id);
+ const owned=new Set(state.owned||[]);let amount;
  if(verb==='buy'){
-   const price=itemPrice(c);if(owned.has(c.id)||state.money<price){status('Bakiye yetersiz.',true);return}
-   state.money-=price;owned.add(c.id);
+   amount=itemPrice(c);
+   if(owned.has(c.id)||state.money<amount){status('Bakiye yetersiz.',true);return false}
+   state.money-=amount;owned.add(c.id);
  }else{
-   if(!owned.delete(c.id))return;
-   state.money+=c.resale;state.sales=(state.sales||0)+1;
+   if(!owned.delete(c.id))return false;
+   amount=c.resale;state.money+=amount;state.sales=(state.sales||0)+1;
  }
- state.owned=[...owned];state.garage_value=catalog.filter(x=>owned.has(x.id)).reduce((s,x)=>s+x.resale,0);
- post('economy',{economy:state});showProfile();dialog.close();playCue('save');
+ state.owned=[...owned];
+ state.garage_value=catalog.filter(x=>owned.has(x.id)).reduce((s,x)=>s+x.resale,0);
+ const o=state.office||{};
+ const ledger=[{title:(verb==='buy'?'Satın alındı: ':'Satıldı: ')+c.name,delta:verb==='buy'?-amount:amount,date:Date.now()},...(o.ledger||[])].slice(0,120);
+ const listings=(o.listings||[]).map(row=>owned.has(row.car_id||row.carId)?row:{...row,active:false});
+ state.office={...o,ledger,listings};
+ post('economy',{economy:state});showProfile();playCue('save');
  if(settings().autosave) manualSave(false);
+ return true;
+}
+function trade(verb,c,dialog){
+ if(!shopTrade(verb,c))return;
+ if(!currentRoom)dialog.addEventListener('close',()=>garage(),{once:true});
+ dialog.close();if(currentRoom)playCue('confirm');
+}
+function releaseOffice(){
+ const closing=office;office=null;
+ clearTimeout(officeWatch);officeRequest=false;
+ closing?.close();post('office-decor',{decor:currentRoom?{}:state.office?.decor||{}});post('office-leave');
+ if(currentRoom?.started&&currentRoom?.office_user_id===session.value?.id){
+   rooms.sendGame({type:'office_exit'});
+ }
+ if(playing)frame.focus();
+}
+async function openOfficeNow(){
+ if(!officeRequest||!playing||office)return;
+ clearTimeout(officeWatch);officeRequest=false;
+ if(currentRoom?.started && currentRoom.office_user_id!==session.value?.id){post('office-leave');return}
+ try{
+  const {openOffice}=await import('./office.js');
+  if(!playing||office||currentRoom?.started && currentRoom.office_user_id!==session.value?.id){post('office-leave');return}
+  office=openOffice({
+   getState:()=>state,
+   catalog:currentRoom?catalog:catalog.map(c=>({...c,price:itemPrice(c)})),
+   ownerName:()=>session.value?.name||guestName,
+   playCue:(name)=>playCue(name,{channel:'ui'}),
+   onClose:()=>{if(office){office=null;releaseOffice()}},
+   trade:(verb,id)=>{const car=catalog.find(x=>x.id===id);return Boolean(car&&shopTrade(verb,car))},
+   onOfficeUpdate:next=>{if(!currentRoom)storeOffice(next)},
+   online:Boolean(currentRoom),
+   listingAction:(op,row)=>rooms.sendGame({...row,type:op==='create'?'office_listing_create':'office_listing_remove'}),
+   preview:(key,value)=>{
+    if(!currentRoom)post('office-decor',{decor:{...(state.office?.decor||{}),[key]:value}});
+   },
+   customize:(key,value)=>{
+    if(currentRoom)return false;
+    const chosen=showroomOptions.find(x=>x.key===key&&x.value===value);
+    const previous=state.office||{};
+    if(!chosen||state.money<chosen.cost||previous.decor?.[key]===value)return false;
+    state.money-=chosen.cost;
+    const decor={...(previous.decor||{}),[key]:value};
+    const ledger=[{title:chosen.title,delta:-chosen.cost,date:Date.now()},...(previous.ledger||[])].slice(0,120);
+    storeOffice({...previous,decor,ledger});
+    post('office-decor',{decor});showProfile();
+    return true;
+   },
+   customizations:currentRoom?[]:showroomOptions
+  });
+  post('office-suspend-render');
+ }catch(e){releaseOffice();status('Galeri OS açılamadı: '+e.message,true)}
+}
+function requestOffice(pose){
+ if(!playing||office||officeRequest)return;
+ officeRequest=true;
+ if(currentRoom?.started){
+   if(currentRoom.office_user_id&&currentRoom.office_user_id!==session.value?.id){
+     officeRequest=false;
+     post('office-busy');
+     return;
+   }
+   if(pose)rooms.sendPose(pose);
+   if(!rooms.sendGame({type:'office_enter'})){officeRequest=false;return}
+ }else post('office-focus');
+ officeWatch=setTimeout(()=>{if(officeRequest)releaseOffice()},5000);
 }
 const rooms=initRooms(roomsPane,{
+ getDefaults:()=>settings().multiplayer,
  session,onGuest:guest=>{if(guest?.name)rememberName(guest.name);showProfile()},
  onGameStart:room=>{currentRoom=room;const st={money:room.state?.money??25000,owned:room.state?.cars||[],avatar:state.avatar||0};
    if(!playing) pickAvatar(st,avatar=>{enter({...st,avatar},true);post('room',{room,user_id:session.value?.id});});
  },
  onRoomUpdate:room=>{
    currentRoom=room;
-   if(room?.state){state.money=room.state.money;state.owned=room.state.cars||[];state.sales=room.state.sales||0;}
+   if(room?.state){state.money=room.state.money;state.owned=room.state.cars||[];state.sales=room.state.sales||0;
+     state.office={...(state.office||{}),listings:room.state.listings||[]};
+     office?.refresh();
+   }
+   if(office&&room?.office_user_id!==session.value?.id)releaseOffice();
    post('room',{room,user_id:session.value?.id});showProfile();
    const ids=new Set(room?.members?.filter(m=>m.connected).map(m=>m.id)||[]);
    if(!lastMembers && room)playCue(room.owner_id===session.value?.id?'room-create':'room-join');
@@ -181,6 +270,12 @@ const rooms=initRooms(roomsPane,{
  },
  onPose:pose=>post('peer',{pose}),
  onGameEvent:event=>{
+   if(event.type==='office'&&currentRoom){
+     currentRoom={...currentRoom,office_user_id:event.user_id||''};
+     if(officeRequest&&event.user_id===session.value?.id)post('office-focus');
+     else if(!office&&event.user_id===session.value?.id)rooms.sendGame({type:'office_exit'});
+     if(office&&event.user_id!==session.value?.id)releaseOffice();
+   }
    post('online-event',{event,user_id:session.value?.id});
    if(event.type==='inspect'&&event.user_id!==session.value?.id)status('Bir oyuncu '+event.car.name+' inceliyor.');
  },
@@ -191,7 +286,7 @@ function openRooms(){panel('Çok Oyunculu');content.append(roomsPane);rooms.show
 function requestRooms(){
  promptName(async()=>{
    openRooms();
-   if(!session.value) try{await session.enter(guestName);showProfile();}catch(e){status(e.message,true)}
+   if(!session.value) try{await session.enter(guestName);showProfile();rooms.show();}catch(e){status(e.message,true)}
    if(!session.value)status('Çevrim içi sunucu bu yayında bağlı değilse tek oyunculu açık kalır.');
    void rooms.refresh();
  });
@@ -204,6 +299,9 @@ addEventListener('message',e=>{
  if(m.type==='pose'&&playing&&currentRoom?.started)rooms.sendPose(m.pose);
  if(m.type==='inspect'&&playing){if(currentRoom)rooms.inspect(m.car_id);garage(m.car_id)}
  if(m.type==='inventory'&&playing)garage();
+ if(m.type==='office-request')requestOffice(m.pose);
+ if(m.type==='office-focused')void openOfficeNow();
+ if(m.type==='office-cancel')releaseOffice();
  if(m.type==='drive-request'&&playing){
    if(!state.owned.includes(m.car_id))return status('Önce aracı satın al.',true);
    if(currentRoom)rooms.enterVehicle(m.car_id);else post('drive-granted',{car_id:m.car_id});
@@ -223,7 +321,7 @@ document.addEventListener('click',e=>{
    case 'new':createGame();break;
    case 'load':renderLoad();break;
    case 'multiplayer':requestRooms();break;
-   case 'settings':panel('Ayarlar');renderSettings(content,{applySettings:s=>{applySettings(s);playCue('apply')},previewAudio:setAudioVolumes,back:home,supportedSettings:k=>!['volume.npc','volume.music','volume.engine','volume.mechanics','multiplayer.publicRooms','multiplayer.maxPlayers'].includes(k)&&(enabledSettings.includes(k)||enabledSettings.includes(k.split('.')[0]))});break;
+   case 'settings':panel('Ayarlar');renderSettings(content,{applySettings:s=>{applySettings(s);playCue('apply')},previewAudio:setAudioVolumes,back:home,supportedSettings:k=>!['volume.npc','volume.music','volume.engine','volume.mechanics'].includes(k)&&(enabledSettings.includes(k)||enabledSettings.includes(k.split('.')[0]))});break;
    case 'exit':modal('Oturumu kapat',d=>{
      d.append(el('p','Tek oyunculu ilerlemen otomatik kayıt açıksa kaydedilir. Tarayıcı sekmesini sen kapatabilirsin.'));
      d.append(action('Vazgeç',()=>d.close()),action('Oturumu kapat',()=>{if(settings().autosave)manualSave(false);d.close();home();setAudioMode('silent');status('Oturum durduruldu.');},true));

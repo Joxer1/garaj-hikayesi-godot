@@ -21,6 +21,7 @@ reuse_engine = False
 if old_engine and old_engine.is_file():
  with gzip.open(old_engine, "rb") as original:
   reuse_engine = original.read() == (src/"index.wasm").read_bytes()
+ if reuse_engine: shutil.copyfile(old_engine,dst/"v0-2-0.wasm.gz")
 index=index.replace("\x22en\x22", "\x22tr\x22", 1).replace("index.",stem+".").replace('"executable":"index"', '"executable":"'+stem+'"')
 # GitHub's browser upload size cap: serve the compressed engine file as raw
 # bytes; restore the WebAssembly response type locally without server settings.
@@ -96,7 +97,7 @@ if menu_available:
  menu=(web/"menu.html").read_text().replace("{{GAME_ENTRY}}",stem+".html").replace("<html ",'<html data-version="'+html.escape(version)+'" ',1)
  (dst/"index.html").write_text(menu)
  (dst/(stem+"-menu.html")).write_text(menu)
- for f in ("menu.css","menu.js","game-bridge.js","settings.js","saves.js","rooms.js","audio.js","online-config.js"):
+ for f in ("menu.css","menu.js","game-bridge.js","settings.js","saves.js","rooms.js","audio.js","online-config.js","office.js","office.css","office-showroom.webp"):
   if (web/f).exists(): shutil.copyfile(web/f,dst/f)
  if (web/"audio").exists():
   shutil.copytree(web/"audio",dst/"audio", ignore=shutil.ignore_patterns("*.import"))

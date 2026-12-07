@@ -25,6 +25,12 @@ const errors = {
   kicked:'Oda sahibi seni odadan çıkardı.',
   room_closed:'Oda kapatıldı.',
   insufficient_funds:'Ortak kasada yeterli para yok.',
+  office_in_use:'Bilgisayarı şu anda başka bir oyuncu kullanıyor.',
+  office_not_near:'Bilgisayara yaklaşman gerekiyor.',
+  not_office_user:'Bu işlem için önce bilgisayarı kullan.',
+  invalid_listing:'İlan bilgilerini kontrol et.',
+  already_listed:'Bu araç için zaten bir ilan var.',
+  listing_not_found:'Bu ilan artık yayında değil.',
   network:'Oda sunucusuna bağlanılamadı.',
 };
 const sessionKey = 'garaj.guest/v1';
@@ -156,6 +162,13 @@ export function initRooms(root, options = {}) {
   const createForm = append(el('form','rooms-form'), field('Oda adı',roomName), field('Oyun modu',roomMode), field('Harita',roomMap),
     field('Oyuncu sınırı',roomLimit), field('Oda şifresi (isteğe bağlı)',roomSecret), submitButton('Odayı Oluştur'));
   createPanel.append(createForm);
+  createPanel.addEventListener('toggle',()=>{
+    if(!createPanel.open)return;
+    const defaults=options.getDefaults?.()||{};
+    roomLimit.value=String(Math.min(8,Math.max(2,Number(defaults.maxPlayers)||8)));
+    roomSecret.required=defaults.publicRooms===false;
+    roomSecret.placeholder=roomSecret.required?'Şifre gerekli':'Boşsa herkese açık';
+  });
   const joinDialog = el('dialog','rooms-dialog');
   const joinTitle = el('h3','','Şifreli oda');
   const joinSecret = input('password','Oda şifresi',{required:true,maxLength:64,autocomplete:'off'});

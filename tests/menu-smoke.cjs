@@ -35,7 +35,6 @@ const url=process.env.GARAJ_TEST_URL||'http://127.0.0.1:8060';
   await p.keyboard.press('i');
   await p.getByRole('heading',{name:'Galeri Envanteri',exact:true}).waitFor();
   await p.getByRole('button',{name:'Satın Al',exact:true}).first().click();
-  await p.keyboard.press('i');
   await p.getByText('Galerine ait',{exact:true}).waitFor();
   await button('Kapat').click();
   await p.locator('#return-menu').click();
