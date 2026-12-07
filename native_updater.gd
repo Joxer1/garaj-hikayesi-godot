@@ -2,7 +2,7 @@ extends Node
 ## Manual updates only. A checked and verified release is installed side by side
 ## with the current portable executable; neither the original nor saves are replaced.
 
-signal status_changed(message: String, install_ready: bool, busy: bool)
+signal status_changed(message: String, install_ready: bool, busy: bool, cached: bool)
 
 const MANIFEST_URL := "https://joxer1.github.io/garaj-hikayesi-godot/windows-update.json"
 const RELEASE_BASE := "https://github.com/Joxer1/garaj-hikayesi-godot/releases/download/"
@@ -12,6 +12,8 @@ const MAX_SIZE := 192 * 1024 * 1024
 const MANIFEST_LIMIT := 8 * 1024
 const HASH_CHUNK := 512 * 1024
 const OFFER_TTL_MS := 10 * 60 * 1000
+const DOWNLOAD_CHUNK := 8 * 1024 * 1024
+const TRANSFER_TIMEOUT := 1800.0
 
 var _current_version := ""
 var _offer: Dictionary = {}
@@ -21,6 +23,7 @@ var _request: HTTPRequest
 var _temp_file := ""
 var _stage_folder := ""
 var _download_size := 0
+var _download_offset := 0
 var _last_progress := -1
 var _progress_elapsed := 0.0
 
@@ -35,12 +38,12 @@ func check_or_install() -> void:
     if _busy:
         return
     if OS.get_name() != "Windows" or OS.has_feature("editor"):
-        status_changed.emit("Otomatik indirme yalnızca Windows oyun paketinde kullanılabilir.", false, false)
+        status_changed.emit("Otomatik indirme yalnızca Windows oyun paketinde kullanılabilir.", false, false, false)
         return
     if version_parts(_current_version).is_empty():
-        status_changed.emit("Bu paketin sürüm numarası doğrulanamadı.", false, false)
+        status_changed.emit("Bu paketin sürüm numarası doğrulanamadı.", false, false, false)
         return
-    if _offer.is_empty() or Time.get_ticks_msec() - _offer_checked_at >= OFFER_TTL_MS:
+    if _offer.is_empty() or (not _has_cached_package(_offer) and Time.get_ticks_msec() - _offer_checked_at >= OFFER_TTL_MS):
         _check()
     else:
         _install()
@@ -49,7 +52,7 @@ func check_or_install() -> void:
 func _check() -> void:
     _busy = true
     _offer.clear()
-    status_changed.emit("Güncellemeler kontrol ediliyor…", false, true)
+    status_changed.emit("Güncellemeler kontrol ediliyor…", false, true, false)
     _request = _make_request(MANIFEST_LIMIT, 15.0, 0)
     var err := _request.request(MANIFEST_URL, PackedStringArray(["Accept: application/json"]))
     if err != OK:
@@ -71,7 +74,39 @@ func _check() -> void:
         return
     _offer = release
     _offer_checked_at = Time.get_ticks_msec()
-    _finish("Windows " + String(release.version) + " hazır. İndirmek ve açmak için tekrar tıkla.", true)
+    if _has_cached_package(release):
+        _finish("Windows " + String(release.version) + " zaten indirildi.", true)
+    else:
+        _finish("Windows " + String(release.version) + " hazır. İndirmek ve açmak için tekrar tıkla.", true)
+
+
+func _release_folder(release: Dictionary) -> String:
+    return ProjectSettings.globalize_path(UPDATE_DIR.path_join("v" + String(release.version)))
+
+
+func _package_candidates(release: Dictionary) -> PackedStringArray:
+    var folder := _release_folder(release)
+    var paths := PackedStringArray([folder.path_join("sha256-" + String(release.sha256)).path_join(RELEASE_FILE)])
+    if not DirAccess.dir_exists_absolute(folder):
+        return paths
+    for name in DirAccess.get_directories_at(folder):
+        if name.begins_with("build-"):
+            paths.append(folder.path_join(name).path_join(RELEASE_FILE))
+    return paths
+
+
+func _file_length(path: String) -> int:
+    var file := FileAccess.open(path, FileAccess.READ)
+    return file.get_length() if file != null else -1
+
+
+func _has_cached_package(release: Dictionary) -> bool:
+    if release.is_empty():
+        return false
+    for path in _package_candidates(release):
+        if _file_length(path) == int(release.size):
+            return true
+    return false
 
 
 func _install() -> void:
@@ -80,65 +115,119 @@ func _install() -> void:
         _finish("Bu sürüm artık güncelleme olarak kullanılmıyor.")
         return
     _busy = true
-    status_changed.emit("Windows paketi hazırlanıyor…", false, true)
-    var folder := ProjectSettings.globalize_path(UPDATE_DIR.path_join("v" + String(release.version)))
-    if DirAccess.make_dir_recursive_absolute(folder) != OK and not DirAccess.dir_exists_absolute(folder):
+    status_changed.emit("Windows paketi hazırlanıyor…", false, true, false)
+    # Prefer the canonical cache; older builds are also reusable after full verification.
+    for candidate in _package_candidates(release):
+        if await _verified_exe(candidate, release):
+            _launch(candidate, String(release.version))
+            return
+
+    var folder := _release_folder(release)
+    var cache_dir := folder.path_join("sha256-" + String(release.sha256))
+    if DirAccess.make_dir_recursive_absolute(cache_dir) != OK and not DirAccess.dir_exists_absolute(cache_dir):
         _finish("Güncelleme klasörüne yazılamadı.", true)
         return
-    # Reuse a previously installed, matching package without downloading it again.
-    # An update window never replaces another installer’s files or the old executable.
-    var packages := DirAccess.get_directories_at(folder)
-    packages.sort()
-    packages.reverse()
-    var checked := 0
-    for name in packages:
-        if not name.begins_with("build-"):
-            continue
-        var existing := folder.path_join(name).path_join(RELEASE_FILE)
-        if not FileAccess.file_exists(existing):
-            continue
-        checked += 1
-        if await _verified_exe(existing, release):
-            _launch(existing, String(release.version))
-            return
-        if checked >= 8:
-            break
-
-    var install_name := "build-%s-%s" % [OS.get_process_id(), Time.get_ticks_usec()]
-    _stage_folder = folder.path_join(install_name)
+    _stage_folder = folder.path_join("transfer-%s-%s" % [OS.get_process_id(), Time.get_ticks_usec()])
     if DirAccess.make_dir_absolute(_stage_folder) != OK:
         _stage_folder = ""
-        _finish("Yeni sürüm için ayrı bir klasör oluşturulamadı.", true)
+        _finish("Geçici indirme klasörü oluşturulamadı.", true)
         return
-    var final_path := _stage_folder.path_join(RELEASE_FILE)
-    _temp_file = final_path + ".part"
+    _temp_file = _stage_folder.path_join("segment.part")
+    var final_path := cache_dir.path_join(RELEASE_FILE)
+    var partial := final_path + ".part"
     _download_size = int(release.size)
     _last_progress = -1
-    _progress_elapsed = 0.0
-    _request = _make_request(_download_size, 300.0, 5)
-    _request.download_file = _temp_file
-    var err := _request.request(String(release.url))
-    if err != OK:
-        _finish("İndirme başlatılamadı. Tekrar deneyebilirsin.", true)
-        return
-    set_process(true)
-    var response: Array = await _request.request_completed
-    set_process(false)
-    _clear_request()
-    if int(response[0]) != HTTPRequest.RESULT_SUCCESS or int(response[1]) != HTTPClient.RESPONSE_OK:
-        _finish("İndirme tamamlanamadı. Yarım kalan paket silindi.", true)
-        return
+    while true:
+        var offset := maxi(0, _file_length(partial))
+        if offset > _download_size:
+            if DirAccess.remove_absolute(partial) != OK:
+                _finish("Geçici paket temizlenemedi.", true)
+                return
+            offset = 0
+        if offset == _download_size:
+            break
+        var end := mini(offset + DOWNLOAD_CHUNK, _download_size) - 1
+        _download_offset = offset
+        _progress_elapsed = 0.25
+        _request = _make_request(_download_size, TRANSFER_TIMEOUT, 5)
+        _request.accept_gzip = false
+        _request.download_file = _temp_file
+        var headers := PackedStringArray(["Range: bytes=%d-%d" % [offset, end], "Accept-Encoding: identity"])
+        if _request.request(String(release.url), headers) != OK:
+            _finish("İndirme başlatılamadı. Tekrar deneyebilirsin.", true)
+            return
+        set_process(true)
+        var response: Array = await _request.request_completed
+        set_process(false)
+        _clear_request()
+        var result := int(response[0])
+        var response_code := int(response[1])
+        var bytes := _file_length(_temp_file)
+        if result != HTTPRequest.RESULT_SUCCESS:
+            _finish("İndirme kesildi. Tamamlanan kısımlar korundu; tekrar tıkla.", true)
+            return
+        if response_code == HTTPClient.RESPONSE_OK and bytes == _download_size:
+            # Some mirrors ignore Range. Accept only a complete file, still verified below.
+            if DirAccess.rename_absolute(_temp_file, partial) != OK:
+                _finish("İndirilen paket kaydedilemedi.", true)
+                return
+        elif response_code == HTTPClient.RESPONSE_PARTIAL_CONTENT and bytes == end - offset + 1 and valid_range(response[2], offset, end, _download_size):
+            if not _append_segment(_temp_file, partial, offset):
+                _finish("İndirme diske yazılamadı veya başka bir güncelleyici açık.", true)
+                return
+            DirAccess.remove_absolute(_temp_file)
+        else:
+            _finish("Sunucu beklenen paketi göndermedi. Tekrar deneyebilirsin.", true)
+            return
 
-    status_changed.emit("Paketin boyutu ve SHA‑256 özeti doğrulanıyor…", false, true)
-    if not await _verified_exe(_temp_file, release):
-        _finish("Paket doğrulanamadı. Açılmadı ve indirilen dosya silindi.")
+    status_changed.emit("Paketin boyutu ve SHA-256 özeti doğrulanıyor…", false, true, false)
+    if not await _verified_exe(partial, release):
+        DirAccess.remove_absolute(partial)
+        _finish("Paket doğrulanamadı ve açılmadı. Tekrar indirmen gerekiyor.", true)
         return
-    if DirAccess.rename_absolute(_temp_file, final_path) != OK:
+    if DirAccess.rename_absolute(partial, final_path) != OK:
         _finish("Paket kaydedilemedi. Mevcut oyun değiştirilmedi.", true)
         return
-    _temp_file = ""
-    _stage_folder = ""
     _launch(final_path, String(release.version))
+
+
+static func valid_range(headers: PackedStringArray, start: int, end: int, total: int) -> bool:
+    var expected := "bytes %d-%d/%d" % [start, end, total]
+    var found := false
+    for line in headers:
+        var colon := line.find(":")
+        if colon < 0 or line.left(colon).to_lower() != "content-range":
+            continue
+        if found or line.substr(colon + 1).strip_edges() != expected:
+            return false
+        found = true
+    return found
+
+
+func _append_segment(segment: String, partial: String, offset: int) -> bool:
+    if maxi(0, _file_length(partial)) != offset:
+        return false
+    var src := FileAccess.open(segment, FileAccess.READ)
+    if src == null:
+        return false
+    var dest := FileAccess.open(partial, FileAccess.WRITE_READ if offset == 0 else FileAccess.READ_WRITE)
+    if dest == null:
+        return false
+    dest.seek(offset)
+    var left := src.get_length()
+    while left > 0:
+        var data := src.get_buffer(mini(HASH_CHUNK, left))
+        if data.is_empty():
+            break
+        dest.store_buffer(data)
+        if dest.get_error() != OK:
+            break
+        left -= data.size()
+    dest.flush()
+    if left != 0 or dest.get_error() != OK:
+        dest.resize(offset)
+        return false
+    return true
 
 
 func _launch(path: String, version: String) -> void:
@@ -146,7 +235,7 @@ func _launch(path: String, version: String) -> void:
     if process_id <= 0:
         _finish("Windows yeni sürümü açamadı. Mevcut oyun açık kaldı.", true)
         return
-    status_changed.emit("Windows " + version + " açılıyor…", false, true)
+    status_changed.emit("Windows " + version + " açılıyor…", false, true, false)
     await get_tree().create_timer(2.0).timeout
     if not OS.is_process_running(process_id):
         _finish("Yeni sürüm hemen kapandı. Mevcut oyun açık kaldı.", true)
@@ -178,7 +267,7 @@ func _finish(message: String, install_ready: bool = false) -> void:
     _busy = false
     if not install_ready:
         _offer.clear()
-    status_changed.emit(message, install_ready, false)
+    status_changed.emit(message, install_ready, false, install_ready and _has_cached_package(_offer))
 
 
 func _cleanup_temp() -> void:
@@ -201,11 +290,11 @@ func _process(delta: float) -> void:
     if not is_instance_valid(_request) or _download_size <= 0 or _progress_elapsed < 0.25:
         return
     _progress_elapsed = 0.0
-    var ratio := float(maxi(0, _request.get_downloaded_bytes())) / float(_download_size)
+    var ratio := float(_download_offset + maxi(0, _request.get_downloaded_bytes())) / float(_download_size)
     var percent := clampi(int(ratio * 100.0), 0, 100)
     if _last_progress != percent:
         _last_progress = percent
-        status_changed.emit("Windows paketi indiriliyor… %" + str(percent), false, true)
+        status_changed.emit("Windows paketi indiriliyor… %" + str(percent), false, true, false)
 
 
 func _verified_exe(path: String, release: Dictionary) -> bool:

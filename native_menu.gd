@@ -49,6 +49,7 @@ var return_button: Button
 var updater_button: Button
 var update_text := ""
 var update_install_ready := false
+var update_cached := false
 var update_busy := false
 var version := String(ProjectSettings.get_setting("application/config/version","0.5.9"))
 var state: Dictionary = {}
@@ -864,15 +865,16 @@ func _drive(id:String) -> void:
     _close_garage()
     drive_requested.emit(id)
 
-func update_status(message: String, install_ready: bool = false, busy: bool = false) -> void:
+func update_status(message: String, install_ready: bool = false, busy: bool = false, cached: bool = false) -> void:
     update_text = message
     update_install_ready = install_ready
     update_busy = busy
+    update_cached = cached
     if current_page == "home": _sync_update_status()
 
 func _sync_update_status() -> void:
     if not is_instance_valid(updater_button): return
-    updater_button.text = "Güncellemeyi indir ve aç" if update_install_ready else "Güncelle"
+    updater_button.text = "İndirilen sürümü aç" if update_cached else ("Güncellemeyi indir ve aç" if update_install_ready else "Güncelle")
     updater_button.disabled = update_busy
     footer.text = update_text
     footer.visible = not update_text.is_empty()
