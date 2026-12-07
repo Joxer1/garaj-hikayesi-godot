@@ -1,5 +1,5 @@
 extends Node
-## Windows LAN transport and lobby. Direct IP only; no internet directory.
+## Windows lobby. Direct ENet on LAN; TLS WebSocket for invite-code internet rooms.
 signal match_started(room: Dictionary, local_id: String)
 signal pose_received(pose: Dictionary)
 signal roster_updated(room: Dictionary, local_id: String)
@@ -11,6 +11,11 @@ const FRAME_CADENCE := 70
 const HANDSHAKE_TIMEOUT := 8000
 const PACKET_LIMIT := 12288
 var _peer: ENetMultiplayerPeer
+var _online: WebSocketPeer
+var _invite: Button
+var _online_mode := true
+var _online_last_pose: Dictionary = {}
+var _online_last_tick := 0
 var _host := false
 var _started := false
 var _room_name := ""
@@ -37,7 +42,7 @@ func _ready() -> void:
     process_mode = Node.PROCESS_MODE_ALWAYS
 
 func active() -> bool:
-    return _peer != null
+    return _peer != null or _online != null
 
 func in_match() -> bool:
     return active() and _started
@@ -98,6 +103,87 @@ func join_game(username: String, address: String) -> Error:
     _set_status("Odaya bağlanılıyor…")
     return OK
 
+func _online_url() -> String:
+    var value := String(ProjectSettings.get_setting("garaj/online/relay_url", "")).strip_edges().trim_suffix("/")
+    if OS.has_feature("editor") and value.begins_with("ws://127.0.0.1:"):
+        return value
+    return value if value.begins_with("wss://") else ""
+
+func connect_online(username: String, input: String, capacity: int, creating: bool) -> Error:
+    if active():
+        return ERR_ALREADY_IN_USE
+    var name_ok := _valid_name(username, 24)
+    var entry := _valid_name(input, 32) if creating else input.strip_edges().to_upper().replace("-", "").replace(" ", "")
+    if name_ok.is_empty() or entry.is_empty() or (not creating and not valid_room_code(entry)):
+        _set_status("Oyuncu adını ve geçerli oda %s yaz." % ("adını" if creating else "kodunu"))
+        return ERR_INVALID_PARAMETER
+    var endpoint := _online_url()
+    if endpoint.is_empty():
+        _set_status("İnternet sunucusu henüz bağlı değil. Aynı ağ için Yerel Ağ'ı seçebilirsin.")
+        return ERR_UNCONFIGURED
+    var path := "/v1/create?name=%s&title=%s&capacity=%d" % [name_ok.uri_encode(),entry.uri_encode(),clampi(capacity,2,LIMIT)] if creating else "/v1/join/%s?name=%s" % [entry,name_ok.uri_encode()]
+    var socket := WebSocketPeer.new()
+    socket.inbound_buffer_size = 64 * 1024
+    socket.outbound_buffer_size = 16 * 1024
+    socket.max_queued_packets = 32
+    var err := socket.connect_to_url(endpoint + path)
+    if err != OK:
+        _set_status("İnternet sunucusuna bağlanılamadı.")
+        return err
+    _online = socket
+    _nickname = name_ok
+    _host = creating
+    _deadline = Time.get_ticks_msec() + 22000
+    _set_status("İnternet odasına bağlanılıyor…")
+    return OK
+
+static func valid_room_code(code: String) -> bool:
+    if code.length() != 12:
+        return false
+    for c in code:
+        if c not in "0123456789ABCDEF":
+            return false
+    return true
+
+func _process_online() -> void:
+    _online.poll()
+    var count := 0
+    while _online != null and _online.get_available_packet_count() > 0 and count < 32:
+        count += 1
+        var bytes := _online.get_packet()
+        if bytes.size() > PACKET_LIMIT:
+            leave("Oda verisi geçersiz.")
+            return
+        var packet: Variant = JSON.parse_string(bytes.get_string_from_utf8())
+        if not packet is Dictionary:
+            continue
+        if packet.get("kind") == "error":
+            leave(String(packet.get("message", "İnternet odasına bağlanılamadı.")).left(160))
+            return
+        if packet.get("kind") == "room":
+            var room: Variant = packet.get("room")
+            if not room is Dictionary or not valid_room_code(String(room.get("id", ""))):
+                continue
+            var assigned: Variant = packet.get("id")
+            if not (assigned is float or assigned is int) or int(assigned) < 1 or int(assigned) > LIMIT:
+                continue
+            if _local_id != 0 and _local_id != int(assigned):
+                continue
+            _local_id = int(assigned)
+            _host = _local_id == 1
+            _apply_room(room)
+        if packet.get("kind") == "pose" and _started:
+            var raw: Variant = packet.get("pose")
+            if raw is Dictionary and raw.get("user_id") is String and raw.user_id.is_valid_int():
+                var id := int(raw.user_id)
+                if id != _local_id and _members.has(id):
+                    var cleaned := _clean_pose(raw,id)
+                    if not cleaned.is_empty():
+                        _accept_pose(cleaned,id,false)
+    if _online != null and (_online.get_ready_state() == WebSocketPeer.STATE_CLOSED or (_deadline > 0 and Time.get_ticks_msec() > _deadline)):
+        var reason := _online.get_close_reason().strip_edges().left(125)
+        leave(reason if not reason.is_empty() else "İnternet bağlantısı kapandı. Oda koduyla tekrar deneyebilirsin.")
+
 func _allowed_address(addr: String) -> bool:
     var parts := addr.split(".")
     if parts.size() != 4:
@@ -124,6 +210,11 @@ func leave(reason: String = "Odadan ayrıldın.") -> void:
     if _peer != null:
         _peer.close()
     _peer = null
+    if _online != null:
+        _online.close()
+    _online = null
+    _online_last_pose.clear()
+    _online_last_tick = 0
     _host = false
     _started = false
     _room_name = ""
@@ -143,6 +234,8 @@ func leave(reason: String = "Odadan ayrıldın.") -> void:
 func _exit_tree() -> void:
     if _peer != null:
         _peer.close()
+    if _online != null:
+        _online.close()
 
 func _peer_joined(id: int) -> void:
     if _host:
@@ -176,6 +269,9 @@ func _leave_if_current(peer: ENetMultiplayerPeer, reason: String) -> void:
 
 func _process(_delta: float) -> void:
     if not active():
+        return
+    if _online != null:
+        _process_online()
         return
     _peer.poll()
     if not active():
@@ -243,6 +339,9 @@ func _receive(packet: Dictionary, from: int) -> void:
 func start_match() -> void:
     if not active() or not _host or _started:
         return
+    if _online != null:
+        _online.send_text(JSON.stringify({"kind":"start"}))
+        return
     _started = true
     _peer.refuse_new_connections = true
     for id in _pending.keys():
@@ -298,7 +397,10 @@ func _apply_room(room: Dictionary) -> void:
                 var pose := _clean_pose(raw,id)
                 if _members.has(id) and not pose.is_empty():
                     _poses[id] = pose
-    _set_status("Oyun başladı." if _started else "Odaya katıldın. Oda sahibinin oyunu başlatması bekleniyor.")
+    if _online != null:
+        _set_status("Oyun başladı." if _started else "Oda kodu: %s  •  %s" % [_room_id, "Kodu arkadaşlarınla paylaş." if _host else "Oda sahibinin başlatması bekleniyor."])
+    else:
+        _set_status("Oyun başladı." if _started else "Odaya katıldın. Oda sahibinin oyunu başlatması bekleniyor.")
     _emit_roster()
     if _started and not before:
         match_started.emit(_room(),str(_local_id))
@@ -339,12 +441,24 @@ func send_pose(pose: Dictionary) -> void:
     var clean := _clean_pose(pose,_local_id)
     if clean.is_empty():
         return
+    if _online != null:
+        var now := Time.get_ticks_msec()
+        if now - _online_last_tick < 165 or _online.get_current_outbound_buffered_amount() > 4096:
+            return
+        for field in ["x","y","z","yaw","crouch"]:
+            clean[field] = snappedf(float(clean[field]),0.02)
+        if clean == _online_last_pose and now - _online_last_tick < 25000:
+            return
+        if _online.send_text(JSON.stringify({"kind":"pose","pose":clean})) == OK:
+            _online_last_pose = clean
+            _online_last_tick = now
+        return
     if _host:
         _accept_pose(clean,_local_id,true)
     else:
         _send({"kind":"pose","pose":clean},1,false)
 
-func build(parent: Control, username: String) -> Control:
+func build(parent: Control, username: String, default_capacity: int = LIMIT) -> Control:
     _view = VBoxContainer.new()
     _view.add_theme_constant_override("separation",10)
     parent.add_child(_view)
@@ -363,6 +477,14 @@ func build(parent: Control, username: String) -> Control:
     heading.text = "ODA LİSTESİ  /  YEREL AĞ"
     heading.add_theme_font_size_override("font_size",23)
     main.add_child(heading)
+    var connection := OptionButton.new()
+    connection.add_item("İnternet • Oda kodu")
+    connection.add_item("Yerel ağ • Aynı Wi-Fi")
+    var available := not _online_url().is_empty()
+    connection.set_item_disabled(0,not available)
+    connection.select(0 if available and (_online != null or (_peer == null and _online_mode)) else 1)
+    connection.disabled = active()
+    main.add_child(connection)
     var note := Label.new()
     note.text = "Aynı Wi-Fi / yerel ağ • 8 oyuncuya kadar • Hesap ve şifre yok\nOda sahibinin yerel IP adresiyle katıl. İnternet oda listesi değildir."
     note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -389,11 +511,14 @@ func build(parent: Control, username: String) -> Control:
     var count := OptionButton.new()
     for n in range(2,9):
         count.add_item("%s oyuncu" % n,n)
-    count.select(6)
+    count.select(clampi(default_capacity,2,LIMIT)-2)
     create.add_child(count)
     _host_btn = Button.new()
     _host_btn.text = "Oda Oluştur"
-    _host_btn.pressed.connect(func() -> void: host_game(player_name.text,room_title.text,count.get_selected_id()))
+    _host_btn.pressed.connect(func() -> void:
+        if connection.selected == 0: connect_online(player_name.text,room_title.text,count.get_selected_id(),true)
+        else: host_game(player_name.text,room_title.text,count.get_selected_id())
+    )
     create.add_child(_host_btn)
     var join := VBoxContainer.new()
     join.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -407,7 +532,16 @@ func build(parent: Control, username: String) -> Control:
     join.add_child(address)
     _join_btn = Button.new()
     _join_btn.text = "Katıl"
-    _join_btn.pressed.connect(func() -> void: join_game(player_name.text,address.text))
+    _join_btn.pressed.connect(func() -> void:
+        if connection.selected == 0: connect_online(player_name.text,address.text,0,false)
+        else: join_game(player_name.text,address.text)
+    )
+    var connection_labels := func(index: int):
+        _online_mode = index == 0
+        note.text = "Farklı internet bağlantılarından • 8 oyuncuya kadar • Kayıt yok\nOda sahibi kodu paylaşır; arkadaşlar kodla katılır." if _online_mode else "Aynı Wi-Fi / yerel ağ • 8 oyuncuya kadar • Kayıt yok\nOda sahibinin yerel IPv4 adresiyle katıl."
+        address.placeholder_text = "12 karakterli oda kodu" if _online_mode else "Oda sahibinin yerel IPv4 adresi"
+    connection.item_selected.connect(connection_labels)
+    connection_labels.call(connection.selected)
     join.add_child(_join_btn)
     _roster = Label.new()
     _roster.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -418,6 +552,14 @@ func build(parent: Control, username: String) -> Control:
     _start_btn.text = "Oyunu Başlat"
     _start_btn.pressed.connect(start_match)
     actions.add_child(_start_btn)
+    _invite = Button.new()
+    _invite.text = "Oda Kodunu Kopyala"
+    _invite.pressed.connect(func() -> void:
+        if _online != null and valid_room_code(_room_id):
+            DisplayServer.clipboard_set(_room_id)
+            _set_status("Oda kodu kopyalandı: " + _room_id)
+    )
+    actions.add_child(_invite)
     _leave_btn = Button.new()
     _leave_btn.text = "Odadan Ayrıl"
     _leave_btn.pressed.connect(func() -> void: leave())
@@ -428,7 +570,7 @@ func build(parent: Control, username: String) -> Control:
     var nav_buttons:Array[Button]=[]
     var targets:Array[Control]=[_roster,room_title,address]
     var set_mode:=func(index:int):
-        heading.text=["ODA LİSTESİ  /  YEREL AĞ","ODA OLUŞTUR","ODAYA KATIL"][index]
+        heading.text=["ODA BULUŞMASI","ODA OLUŞTUR","ODAYA KATIL"][index]
         for i in range(nav_buttons.size()): nav_buttons[i].set_pressed_no_signal(i==index)
         create.visible=index!=2
         join.visible=index!=1
@@ -442,8 +584,8 @@ func build(parent: Control, username: String) -> Control:
         tab.mouse_default_cursor_shape=Control.CURSOR_POINTING_HAND
         for kind in ["normal","hover","pressed"]:
             var style:=StyleBoxFlat.new()
-            style.bg_color=Color("#16212d") if kind=="normal" else Color("#9b202c")
-            style.border_color=Color("#384758" if kind=="normal" else "#fa636c")
+            style.bg_color=Color("#16212d") if kind=="normal" else Color("#256471")
+            style.border_color=Color("#384758" if kind=="normal" else "#90f8ff")
             style.set_border_width_all(1)
             style.set_corner_radius_all(4)
             style.set_content_margin_all(8)
@@ -466,6 +608,7 @@ func _refresh_ui() -> void:
     _join_btn.disabled = active()
     _start_btn.visible = active() and _host and not _started
     _leave_btn.visible = active()
+    _invite.visible = _online != null and valid_room_code(_room_id)
     _status_label.text = _status
     var labels := PackedStringArray()
     for id in _members.keys():

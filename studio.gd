@@ -54,6 +54,8 @@ var choosing := false
 var third_person := false
 var character_ui: Control
 var play_controls: Control
+var native_hud: Control
+var native_hud_clock := 0.0
 var char_info: Label
 var char_name: Label
 var char_buttons: Array[Button] = []
@@ -162,7 +164,8 @@ func _ready() -> void:
             native_lan.disconnected.connect(native_close_lan)
         native_shell.start_requested.connect(native_start)
         native_shell.resume_requested.connect(native_resume)
-        native_shell.menu_requested.connect(native_return_home)
+        native_shell.menu_requested.connect(native_open_pause)
+        native_shell.home_requested.connect(native_return_home)
         native_shell.autosave_requested.connect(native_save_snapshot)
         native_shell.settings_requested.connect(func(chosen: Dictionary):
             if scene_prepared: apply_game_settings(chosen)
@@ -207,6 +210,15 @@ func native_resume() -> void:
 func native_save_snapshot() -> void:
     if scene_prepared and player_started and not native_lan_playing:
         native_shell.save_snapshot(save_state())
+
+func native_open_pause() -> void:
+    if not scene_prepared or not player_started or game_pause or office_active:
+        return
+    apply_message({"type":"pause"})
+    play_controls.hide()
+    var car_label := String(native_shell.CARS.get(current_driver_car,[""])[0])
+    native_shell.open_pause(native_lan_playing,car_label)
+
 
 func native_return_home() -> void:
     if not scene_prepared: return
@@ -293,13 +305,18 @@ func build_playable_scene() -> void:
         RenderingServer.render_loop_enabled = false
     if split_load:
         await get_tree().process_frame
+    if is_instance_valid(native_shell): native_shell.loading_step(16,"Işıklar hazırlanıyor")
     build_lighting()
     if split_load: await get_tree().process_frame
+    if is_instance_valid(native_shell): native_shell.loading_step(33,"Galeri ve dokular yükleniyor")
     await build_room()
-    if is_instance_valid(native_shell): build_native_landscape()
+    if is_instance_valid(native_shell):
+        native_shell.loading_step(62,"Çevre hazırlanıyor")
+        build_native_landscape()
     if split_load: await get_tree().process_frame
     setup_walkway()
     setup_camera()
+    if is_instance_valid(native_shell): native_shell.loading_step(82,"Kamera ve kontroller hazırlanıyor")
     if ResourceLoader.exists("res://motion_camera.gd"):
         motion = (load("res://motion_camera.gd") as Script).new()
         motion_ready = motion != null
@@ -313,6 +330,7 @@ func build_playable_scene() -> void:
     apply_quality(not is_mobile)
     bootstrapping = false
     scene_prepared = true
+    if is_instance_valid(native_shell): native_shell.loading_step(100,"Galeri hazır")
     if managed:
         setup_front_camera()
         show_front()
@@ -1051,6 +1069,13 @@ func setup_interface() -> void:
     office_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
     root.add_child(office_hint)
     office_hint.hide()
+    if is_instance_valid(native_shell):
+        compact.hide()
+        var hud_script := load("res://native_hud.gd") as Script
+        if hud_script != null:
+            native_hud=hud_script.new()
+            root.add_child(native_hud)
+            native_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
     if is_mobile:
         touch_hint = Label.new()
         touch_hint.text = "✥"
@@ -1097,6 +1122,17 @@ func _process(delta: float) -> void:
     if is_instance_valid(native_shell) and player_started and not game_pause and not choosing:
         play_time+=delta
         tick_native_traffic(delta)
+        native_hud_clock+=delta
+        if native_hud_clock>=.10 and is_instance_valid(native_hud):
+            native_hud_clock=0.0
+            var driver := not current_driver_car.is_empty() and car_bodies.has(current_driver_car)
+            var km := int(round((car_bodies[current_driver_car] as CharacterBody3D).get_real_velocity().length()*3.6)) if driver else 0
+            var binding := OS.get_keycode_string(int(keys.interact)) if not native_lan_playing and not driver and wants_office() else ""
+            var move_labels := ""
+            if show_tutorial:
+                for control in ["forward","left","back","right"]:
+                    move_labels+=OS.get_keycode_string(int(keys[control]))
+            native_hud.update_data(driver,km,car_speed<0,native_lan_playing,show_tutorial,binding,move_labels,Input.mouse_mode==Input.MOUSE_MODE_CAPTURED)
         if native_lan_playing:
             render_peers(delta)
             save_timer+=delta
@@ -1255,7 +1291,7 @@ func _unhandled_input(event: InputEvent) -> void:
         var key: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
         if key == int(keys.menu):
             if is_instance_valid(native_shell):
-                native_return_home()
+                native_open_pause()
                 get_viewport().set_input_as_handled()
                 return
             if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:

@@ -9,6 +9,7 @@ signal drive_requested(car_id: String)
 signal update_requested
 signal autosave_requested
 signal menu_requested
+signal home_requested
 
 const CONFIG_ROOT := "user://garaj_native"
 const SAVE_PATH := CONFIG_ROOT + "/garage.cfg"
@@ -30,6 +31,9 @@ const BASE := Color("#0d1116")
 const FONT_MEDIUM = preload("res://native_ui/ui-medium.woff")
 const FONT_BOLD = preload("res://native_ui/ui-semibold.woff")
 const SHOWROOM = preload("res://native_ui/menu-showroom.webp")
+const ROADSTER = preload("res://native_ui/menu-roadster.webp")
+const ICE := Color("#70e6ef")
+const ORANGE := Color("#ffb058")
 const BUTTON_SOUND = preload("res://native_ui/button.wav")
 const CONFIRM_SOUND = preload("res://native_ui/confirm.wav")
 const SETTINGS_UI = preload("res://native_settings_ui.gd")
@@ -61,6 +65,25 @@ var boot_wait := false
 var focused_car := ""
 var interval: Timer
 var home_brand: VBoxContainer
+var home_grid: GridContainer
+var home_spacer: Control
+var home_shade: TextureRect
+var home_outline: Panel
+var showroom_art: TextureRect
+var showroom_shade: TextureRect
+var pause_dim: ColorRect
+var pause_active := false
+var pause_online := false
+var pause_vehicle := ""
+var pause_grid: GridContainer
+var pause_note: Label
+var loading_gauge: ProgressBar
+var loading_tween: Tween
+var backdrop_tween: Tween
+var tile_tween: Tween
+var hero_art: TextureRect
+var page_fade: Tween
+var hero_caption: Label
 var profile_chip: Button
 var content_card: PanelContainer
 var card_layout: VBoxContainer
@@ -172,7 +195,9 @@ func save_snapshot(snapshot: Dictionary) -> void:
     if state.is_empty(): return
     for key in ["x","y","z","yaw","pitch","avatar","play_seconds","vehicles","crouch"]:
         if snapshot.has(key): state[key] = snapshot[key]
-    if not write_config() and is_instance_valid(footer):
+    var saved := write_config()
+    report_pause_save(saved)
+    if not saved and is_instance_valid(footer):
         footer.show()
         footer.text = "Kayıt yazılamadı. Klasör izinlerini kontrol et."
 
@@ -221,11 +246,11 @@ func _button(value: String, callback: Callable, primary: bool = false) -> Button
     b.add_theme_color_override("font_hover_color",Color.WHITE)
     b.add_theme_color_override("font_pressed_color",Color.WHITE)
     b.add_theme_color_override("font_disabled_color",Color("#8a90a2"))
-    b.add_theme_stylebox_override("normal",_box(Color("#841a26") if primary else Color("#17202b"), Color("#b44953") if primary else Color("#424b55"),4))
-    b.add_theme_stylebox_override("hover",_box(Color("#b72a38") if primary else Color("#3a1e2a"), Color("#ed6976"),4))
-    b.add_theme_stylebox_override("pressed",_box(Color("#a31f38") if primary else Color("#1a1d2a"),RED))
+    b.add_theme_stylebox_override("normal",_box(Color("#195362") if primary else Color("#17202b"), Color("#6bd8df") if primary else Color("#424b55"),4))
+    b.add_theme_stylebox_override("hover",_box(Color("#247786") if primary else Color("#1b4150"), Color("#8af7ff"),4))
+    b.add_theme_stylebox_override("pressed",_box(Color("#1c626d") if primary else Color("#1a1d2a"),RED))
     b.add_theme_stylebox_override("disabled",_box(Color("#1d202b"),Color("#292d3b")))
-    var focus := _box(Color.TRANSPARENT,Color("#ff9ca9"))
+    var focus := _box(Color.TRANSPARENT,Color("#aaffff"))
     focus.set_border_width_all(2)
     b.add_theme_stylebox_override("focus",focus)
     b.pressed.connect(func(): play_ui(); callback.call())
@@ -267,7 +292,8 @@ func _build_interface() -> void:
     theme.default_font_size = 18
     theme.set_font("font","Button", FONT_BOLD)
     screen.theme = theme
-    _full(_image(SHOWROOM),screen)
+    showroom_art=_image(SHOWROOM)
+    _full(showroom_art,screen)
     var gradient := Gradient.new()
     gradient.offsets = PackedFloat32Array([0.0,.36,.72,1.0])
     gradient.colors = PackedColorArray([Color("#030407f3"),Color("#070b11e0"),Color("#08101b3c"),Color("#08101b18")])
@@ -279,12 +305,34 @@ func _build_interface() -> void:
     shaded.texture = shade
     shaded.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
     shaded.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    showroom_shade=shaded
     _full(shaded,screen)
+    hero_art=_image(ROADSTER)
+    _full(hero_art,screen)
+    var sunset := Gradient.new()
+    sunset.offsets=PackedFloat32Array([0.0,.42,.67,1.0])
+    sunset.colors=PackedColorArray([Color("#06171e18"),Color("#07161903"),Color("#07161b18"),Color("#07131ce8")])
+    var sunset_texture := GradientTexture2D.new()
+    sunset_texture.gradient=sunset
+    sunset_texture.fill_to=Vector2.DOWN
+    sunset_texture.width=1
+    sunset_texture.height=192
+    home_shade=TextureRect.new()
+    home_shade.texture=sunset_texture
+    home_shade.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+    home_shade.mouse_filter=Control.MOUSE_FILTER_IGNORE
+    _full(home_shade,screen)
+    pause_dim=ColorRect.new()
+    pause_dim.color=Color("#071922bd")
+    pause_dim.mouse_filter=Control.MOUSE_FILTER_IGNORE
+    _full(pause_dim,screen)
+    pause_dim.hide()
 
     var frame_outline := Panel.new()
     frame_outline.add_theme_stylebox_override("panel",_box(Color.TRANSPARENT,Color("#8094a86f"),13))
     frame_outline.mouse_filter = Control.MOUSE_FILTER_IGNORE
     _full(frame_outline,screen)
+    home_outline=frame_outline
     frame_outline.offset_top=10
     frame_outline.offset_bottom=-10
     frame_outline.offset_left=10
@@ -316,22 +364,20 @@ func _build_interface() -> void:
     home_brand = VBoxContainer.new()
     home_brand.add_theme_constant_override("separation",0)
     card_layout.add_child(home_brand)
-    var brand_car := _image(_label_icon("brand"),false)
-    brand_car.custom_minimum_size = Vector2(190,43)
-    brand_car.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-    home_brand.add_child(brand_car)
-    var wordmark := HBoxContainer.new()
-    wordmark.add_theme_constant_override("separation",4)
+    var eyebrow := _text("01   /   OTOMOTİV SİMÜLASYONU",14,ICE)
+    eyebrow.autowrap_mode=TextServer.AUTOWRAP_OFF
+    home_brand.add_child(eyebrow)
+    var wordmark := _text("GARAJ\nHİKÂYESİ",78)
+    wordmark.autowrap_mode=TextServer.AUTOWRAP_OFF
+    wordmark.add_theme_font_override("font",FONT_BOLD)
+    wordmark.add_theme_color_override("font_outline_color",Color("#231021"))
+    wordmark.add_theme_constant_override("outline_size",1)
+    wordmark.add_theme_constant_override("line_spacing",-16)
     home_brand.add_child(wordmark)
-    var title_mark := _text("GALERİ",76)
-    title_mark.autowrap_mode = TextServer.AUTOWRAP_OFF
-    title_mark.add_theme_font_override("font",FONT_BOLD)
-    wordmark.add_child(title_mark)
-    wordmark.add_child(_text(".",44,RED))
-    home_brand.add_child(_text("O T O M O T İ V   S İ M Ü L A S Y O N U",13,Color("#dce1e8")))
-    var spacer := Control.new()
-    spacer.custom_minimum_size.y=14
-    home_brand.add_child(spacer)
+    var brand_tag := _text("Kendi galerini kur. Direksiyona geç.",18,Color("#c2e0e0"))
+    home_brand.add_child(brand_tag)
+    home_spacer=Control.new()
+    card_layout.add_child(home_spacer)
 
     subheader = HBoxContainer.new()
     subheader.add_theme_constant_override("separation",12)
@@ -367,6 +413,14 @@ func _build_interface() -> void:
     profile_chip.offset_top=39
     profile_chip.offset_right=-44
     profile_chip.offset_bottom=91
+    hero_caption=_text("VİTRİN   /   GRAND TOUR COUPÉ",14,Color("#c7f9fa"))
+    scaled_ui.add_child(hero_caption)
+    hero_caption.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+    hero_caption.offset_left=-290
+    hero_caption.offset_top=-58
+    hero_caption.offset_right=-40
+    hero_caption.offset_bottom=-28
+    hero_caption.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
     version_badge = _text("Windows  ·  "+version,13,SOFT)
     scaled_ui.add_child(version_badge)
     version_badge.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
@@ -403,18 +457,41 @@ func _resize_composition() -> void:
     game_overlay.scale=Vector2.ONE*ratio
     game_overlay.size=available
     var full := maxf(270.0,available.x-90.0)
-    var wide := current_page in ["settings","avatars","saves","multiplayer"]
+    var wide := current_page in ["settings","avatars","saves","multiplayer","pause"]
     var home := current_page=="home"
     menu_scroll.offset_left = -22 if available.x < 600 else 0
     menu_scroll.offset_right = 22 if available.x < 600 else 0
     menu_scroll.offset_bottom = -38
-    content_card.custom_minimum_size.x = minf(full+44.0 if available.x<600 else full,1160.0 if wide else 462.0 if not home else 322.0)
+    content_card.custom_minimum_size.x = minf(full+44.0 if available.x<600 else full,1160.0 if wide else (clampf(available.x*.43,360,535) if home else 462.0))
+    if home:
+        var columns:=1 if available.x<485 else 2
+        if is_instance_valid(home_grid):
+            home_grid.columns=columns
+            for tile in home_grid.get_children():
+                tile.custom_minimum_size.y=65 if available.y<510 else 84
+        home_spacer.custom_minimum_size.y=clampf((available.y-390.0)*.36,8.0,112.0)
+        home_brand.get_child(1).add_theme_font_size_override("font_size",45 if available.y<510 else (56 if available.x<620 else 78))
+        profile_chip.text=display_name.left(10) if available.x<620 else display_name+"   ·   Seviye "+str(1+int(float(state.get("sales",0))/5.0))
+        hero_caption.visible=available.x>=780
+        profile_chip.offset_left=-140 if available.x<620 else -226
+        profile_chip.offset_right=-22 if available.x<620 else -42
+        profile_chip.offset_top=20 if available.x<620 else 32
+    if current_page=="pause" and is_instance_valid(pause_grid):
+        pause_grid.columns=2 if available.x<715 else 3
+        for card in pause_grid.get_children():
+            card.custom_minimum_size.y=95 if available.y<565 else 142
     if current_page=="avatars" and is_instance_valid(avatar_stage):
         avatar_stage.custom_minimum_size=Vector2(clampf(available.x-385,150,472),clampf(available.y-280,220,372))
 
 func _back_from_page() -> void:
-    if current_page=="garage": _close_garage()
-    else: open_home()
+    if current_page=="garage":
+        _close_garage()
+    elif current_page=="pause":
+        _continue_pause()
+    elif pause_active:
+        open_pause(pause_online,pause_vehicle)
+    else:
+        open_home()
 
 func _page(key: String, title: String, desc: String) -> void:
     _clear_avatar_preview()
@@ -424,6 +501,16 @@ func _page(key: String, title: String, desc: String) -> void:
     return_button.hide()
     var home := key=="home"
     home_brand.visible=home
+    var is_pause := pause_active and key in ["pause","settings"]
+    var loading := key=="loading"
+    showroom_art.visible=not (home or is_pause or loading)
+    showroom_shade.visible=showroom_art.visible
+    pause_dim.visible=is_pause
+    hero_art.visible=home or loading
+    hero_caption.visible=home
+    home_shade.visible=home or loading
+    home_outline.visible=not (home or is_pause or loading)
+    home_spacer.visible=home
     profile_chip.visible=home
     profile_chip.text=display_name+"   ·   Seviye "+str(1+int(float(state.get("sales",0))/5.0))
     subheader.visible=not home and key!="loading"
@@ -436,13 +523,30 @@ func _page(key: String, title: String, desc: String) -> void:
     footer.text = ""
     footer.hide()
     updater_button = null
-    deck.alignment = BoxContainer.ALIGNMENT_BEGIN if home else BoxContainer.ALIGNMENT_CENTER
+    deck.alignment = BoxContainer.ALIGNMENT_BEGIN if home or loading else BoxContainer.ALIGNMENT_CENTER
     content_card.size_flags_vertical = Control.SIZE_SHRINK_BEGIN if home else Control.SIZE_SHRINK_CENTER
-    content_card.add_theme_stylebox_override("panel",_box(Color.TRANSPARENT,Color.TRANSPARENT,6) if home else _box(Color("#0b1018fa"),Color("#788494"),7))
+    content_card.add_theme_stylebox_override("panel",_box(Color.TRANSPARENT,Color.TRANSPARENT,6) if home or key=="pause" else (_box(Color("#0b1c25d6"),Color("#6ab5ba"),5) if loading else _box(Color("#0b1c25f8"),Color("#526f77"),7)))
+    if tile_tween != null: tile_tween.kill()
     for child in rows.get_children():
         rows.remove_child(child)
         child.queue_free()
     _resize_composition()
+
+    if backdrop_tween != null:
+        backdrop_tween.kill()
+    hero_art.modulate.a=1.0
+    if hero_art.visible and DisplayServer.get_name()!="headless":
+        hero_art.modulate.a=.30
+        backdrop_tween=create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+        backdrop_tween.tween_property(hero_art,"modulate:a",1.0,.31)
+    if page_fade != null:
+        page_fade.kill()
+    card_layout.modulate.a=1.0
+    if not DisplayServer.get_name()=="headless":
+        card_layout.modulate.a=0.25
+        page_fade=create_tween()
+        page_fade.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+        page_fade.tween_property(card_layout,"modulate:a",1.0,0.22)
 
 func _row(label: String, callback: Callable, primary: bool = false) -> Button:
     var item := _button(label,callback,primary)
@@ -458,26 +562,186 @@ func _nav(label: String, icon: String, action: Callable, primary: bool = false) 
     b.custom_minimum_size.y=43
     return b
 
+func _home_tile(title: String,detail: String,icon: String,callback: Callable) -> Button:
+    var tile := _button("",callback)
+    tile.tooltip_text=title
+    tile.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+    tile.clip_contents=true
+    var surface:=_box(Color("#0b2635ee"),Color("#4f7e88"),5)
+    surface.border_width_left=3
+    tile.add_theme_stylebox_override("normal",surface)
+    var hover:=_box(Color("#164752"),ICE,5)
+    hover.border_width_left=4
+    tile.add_theme_stylebox_override("hover",hover)
+    tile.add_theme_stylebox_override("pressed",hover)
+    var symbol:=_image(_label_icon(icon),false)
+    tile.add_child(symbol)
+    symbol.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+    symbol.offset_left=-46
+    symbol.offset_right=-17
+    symbol.offset_top=-14
+    symbol.offset_bottom=14
+    symbol.modulate=ICE
+    var labels:=VBoxContainer.new()
+    labels.mouse_filter=Control.MOUSE_FILTER_IGNORE
+    tile.add_child(labels)
+    labels.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
+    labels.offset_left=16
+    labels.offset_right=150
+    labels.offset_top=-24
+    labels.offset_bottom=24
+    labels.add_theme_constant_override("separation",2)
+    labels.add_child(_text(title,21))
+    labels.add_child(_text(detail,12,ICE))
+    var glide:Array[Tween]=[null]
+    var animate:=func(offset:float):
+        if glide[0] != null: glide[0].kill()
+        glide[0]=tile.create_tween().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+        glide[0].tween_property(symbol,"offset_left",-46.0+offset,.17)
+        glide[0].parallel().tween_property(symbol,"offset_right",-17.0+offset,.17)
+    tile.mouse_entered.connect(animate.bind(4.0))
+    tile.mouse_exited.connect(animate.bind(0.0))
+    return tile
+
 func open_home() -> void:
-    active_game = false
-    boot_wait = false
+    pause_active=false
+    active_game=false
+    boot_wait=false
     _page("home","Galeri","")
-    var resume := _nav("Oyuna Devam Et","play",_resume_save if has_save() else _avatar_pick,true)
-    resume.tooltip_text = "" if has_save() else "İlk oyun için karakter seçimine geç."
-    _nav("Yeni Oyun","plus",_avatar_pick)
-    _nav("Çok Oyunculu","users",open_multiplayer)
-    _nav("Kayıt Yükle","save",open_saves)
-    _nav("Ayarlar","settings",open_settings)
-    updater_button = _nav("Güncelle","rotate",func(): update_requested.emit())
-    _nav("Çıkış","exit",func(): get_tree().quit())
+    var primary := _button(("Oyuna Devam Et" if has_save() else "Oyuna Başla")+"     ›",_resume_save if has_save() else _avatar_pick)
+    primary.custom_minimum_size.y=59
+    primary.alignment=HORIZONTAL_ALIGNMENT_LEFT
+    primary.add_theme_font_size_override("font_size",25)
+    primary.add_theme_color_override("font_color",Color("#091919"))
+    primary.add_theme_color_override("font_hover_color",Color("#091919"))
+    primary.add_theme_color_override("font_pressed_color",Color("#091919"))
+    var start_fill:=_box(ICE,ICE,5)
+    start_fill.content_margin_left=18
+    var start_hover:=_box(Color("#adffff"),Color.WHITE,5)
+    start_hover.content_margin_left=18
+    primary.add_theme_stylebox_override("normal",start_fill)
+    primary.add_theme_stylebox_override("hover",start_hover)
+    primary.add_theme_stylebox_override("pressed",start_fill)
+    rows.add_child(primary)
+    home_grid=GridContainer.new()
+    home_grid.add_theme_constant_override("h_separation",8)
+    home_grid.add_theme_constant_override("v_separation",8)
+    rows.add_child(home_grid)
+    home_grid.add_child(_home_tile("Çok Oyunculu","ARKADAŞLARLA OYNA","users",open_multiplayer))
+    home_grid.add_child(_home_tile("Ayarlar","GÖRÜNTÜ VE SES","settings",open_settings))
+    var quick:=HFlowContainer.new()
+    quick.alignment=FlowContainer.ALIGNMENT_BEGIN
+    quick.add_theme_constant_override("h_separation",6)
+    quick.add_theme_constant_override("v_separation",5)
+    rows.add_child(quick)
+    quick.add_child(_button("Yeni Oyun",_avatar_pick))
+    quick.add_child(_button("Kayıt Yükle",open_saves))
+    updater_button=_button("Güncelle",func(): update_requested.emit())
+    quick.add_child(updater_button)
+    quick.add_child(_button("Çıkış",func(): get_tree().quit()))
+    _resize_composition()
     _sync_update_status()
+    _animate_cards(home_grid.get_children())
+
+func _pause_tile(title: String, detail: String, icon: String, callback: Callable, kind: int) -> Button:
+    var b:=_button("",callback)
+    b.accessibility_name=title
+    b.clip_contents=true
+    b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+    var background := Color("#a3eff1") if kind==1 else Color("#e9f1ed")
+    var ink := Color("#102629")
+    b.add_theme_stylebox_override("normal",_box(background,Color.WHITE,4))
+    b.add_theme_stylebox_override("hover",_box(Color("#b7fbf8"),ICE,4))
+    b.add_theme_stylebox_override("pressed",_box(Color("#9be5e8"),ICE,4))
+    if kind==1 or kind==2:
+        var photo:=_image(ROADSTER if kind==1 else SHOWROOM)
+        _full(photo,b)
+        photo.offset_left=123 if kind==1 else 0
+        photo.modulate.a=.30 if kind==1 else .28
+    var status:=_text(detail,12,Color("#254b50"))
+    status.autowrap_mode=TextServer.AUTOWRAP_OFF
+    b.add_child(status)
+    status.position=Vector2(14,12)
+    var label:=_text(title,23,ink)
+    label.autowrap_mode=TextServer.AUTOWRAP_OFF
+    label.add_theme_font_override("font",FONT_BOLD)
+    b.add_child(label)
+    label.position=Vector2(14,26)
+    var symbol:=_image(_label_icon(icon),false)
+    symbol.modulate=Color("#29748192")
+    b.add_child(symbol)
+    symbol.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+    symbol.offset_left=-49
+    symbol.offset_right=-12
+    symbol.offset_top=-43
+    symbol.offset_bottom=-9
+    return b
+
+func _animate_cards(cards: Array[Node]) -> void:
+    if tile_tween != null:
+        tile_tween.kill()
+    if DisplayServer.get_name()=="headless":
+        return
+    tile_tween=create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+    for index in range(cards.size()):
+        var tile:=cards[index] as CanvasItem
+        if tile==null: continue
+        tile.modulate.a=.12
+        tile_tween.tween_property(tile,"modulate:a",1.0,.22).set_delay(index*.04)
+
+
+func open_pause(online: bool, vehicle: String = "") -> void:
+    pause_active=true
+    pause_online=online
+    pause_vehicle=vehicle
+    active_game=false
+    _page("pause","Oturum Menüsü","")
+    var nav:=HFlowContainer.new()
+    nav.add_theme_constant_override("h_separation",6)
+    rows.add_child(nav)
+    nav.add_child(_button("OTURUM",func():pass,true))
+    nav.add_child(_button("AYARLAR",open_settings))
+    var info := _text(("ÇEVRİM İÇİ OTURUM" if online else "TEK OYUNCULU  /  OYUN DURAKLATILDI") + ("   ·   "+vehicle if not vehicle.is_empty() else ""),14,ICE)
+    rows.add_child(info)
+    pause_grid=GridContainer.new()
+    pause_grid.add_theme_constant_override("h_separation",6)
+    pause_grid.add_theme_constant_override("v_separation",6)
+    rows.add_child(pause_grid)
+    pause_grid.add_child(_pause_tile("Devam Et","01 / OYUN","play",_continue_pause,1))
+    pause_grid.add_child(_pause_tile("Ayarlar","02 / YAPILANDIRMA","settings",open_settings,0))
+    if not online:
+        pause_grid.add_child(_pause_tile("Kaydet","03 / İLERLEME","save",func(): autosave_requested.emit(),0))
+    pause_grid.add_child(_pause_tile("Odadan Ayrıl" if online else "Ana Menü","04 / OTURUM","exit",func(): home_requested.emit(),2))
+    if not online:
+        pause_grid.add_child(_pause_tile("Kontroller","05 / KLAVYE","keyboard",_open_pause_category.bind(3),0))
+        pause_grid.add_child(_pause_tile("Ses","06 / KANALLAR","speaker",_open_pause_category.bind(2),0))
+    pause_note=_text("Diğer oyuncular oynamaya devam ediyor." if online else "Esc: Oyuna dön",14,SOFT)
+    rows.add_child(pause_note)
+    _resize_composition()
+    _animate_cards(pause_grid.get_children())
+
+func _open_pause_category(index: int) -> void:
+    open_settings()
+    if rows.get_child_count()>0 and rows.get_child(0).has_method("_switch"):
+        rows.get_child(0)._switch(index)
+
+func report_pause_save(saved: bool) -> void:
+    if pause_active and current_page=="pause" and is_instance_valid(pause_note):
+        pause_note.text="Oyun kaydedildi." if saved else "Oyun kaydedilemedi."
+        if saved: play_ui(true)
+
+func _continue_pause() -> void:
+    finish_transition()
+    resume_requested.emit()
+
 
 func open_multiplayer() -> void:
-    _page("multiplayer","Çok Oyunculu","Yerel ağ  ·  Şifre ve kayıt gerektirmez")
+    var available := not String(ProjectSettings.get_setting("garaj/online/relay_url","")).is_empty()
+    _page("multiplayer","Çok Oyunculu",("İnternet veya yerel ağ" if available else "Yerel ağ")+"  ·  Şifre ve kayıt gerektirmez")
     if not is_instance_valid(lan):
         rows.add_child(_text("Yerel ağ bu cihazda kullanılamıyor.",18,SOFT))
         return
-    lan.build(rows,display_name)
+    lan.build(rows,display_name,int(preferences.get("multiplayer",{}).get("maxPlayers",8)))
 
 func open_profile() -> void:
     _page("profile","Hesap Girişi","Sadece oyun içi kullanıcı adını yaz. Kayıt veya şifre gerekmez.")
@@ -551,16 +815,33 @@ func _ask_remove_slot(id: String) -> void:
 func show_loading() -> void:
     if boot_wait: return
     boot_wait = true
-    _page("loading","Galeri hazırlanıyor","3B sahne açılıyor. Çevrim dışı oynayabilirsin.")
-    var gauge := ProgressBar.new()
-    gauge.indeterminate = true
-    gauge.show_percentage = false
-    gauge.custom_minimum_size = Vector2(0,5)
-    rows.add_child(gauge)
+    pause_active=false
+    _page("loading","Galeri hazırlanıyor","")
+    heading.add_theme_font_size_override("font_size",40)
+    rows.add_child(_text("G A R A J   H İ K Â Y E S İ   /   G İ R İ Ş",13,ICE))
+    loading_gauge=ProgressBar.new()
+    loading_gauge.show_percentage=false
+    loading_gauge.custom_minimum_size=Vector2(0,8)
+    loading_gauge.add_theme_stylebox_override("background",_box(Color("#1e343d"),Color.TRANSPARENT,2))
+    loading_gauge.add_theme_stylebox_override("fill",_box(ICE,Color.TRANSPARENT,2))
+    rows.add_child(loading_gauge)
+    loading_step(5,"Oturum hazırlanıyor")
+
+func loading_step(percent: int, message: String) -> void:
+    if current_page!="loading" or not is_instance_valid(loading_gauge): return
+    subtitle.text=message
+    subtitle.show()
+    if loading_tween != null: loading_tween.kill()
+    if DisplayServer.get_name()=="headless":
+        loading_gauge.value=percent
+    else:
+        loading_tween=create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+        loading_tween.tween_property(loading_gauge,"value",float(percent),.16)
 
 func finish_transition() -> void:
     active_game = true
     boot_wait = false
+    pause_active=false
     current_page = "playing"
     screen.hide()
     return_button.show()
@@ -729,7 +1010,7 @@ func open_settings() -> void:
     if builder==null:
         rows.add_child(_text("Ayarlar yüklenemedi.",18,SOFT))
         return
-    rows.add_child(builder.create(preferences,_apply_native_settings,{"volume.menu":true,"volume.ui":true}))
+    rows.add_child(builder.create(preferences,_apply_native_settings,{"volume.menu":true,"volume.ui":true,"layout.pause":pause_active}))
 
 func _apply_native_settings(next:Dictionary) -> bool:
     var previous:=preferences
@@ -881,8 +1162,14 @@ func _sync_update_status() -> void:
 
 func _unhandled_key_input(event: InputEvent) -> void:
     if not event is InputEventKey or not event.pressed or event.echo: return
-    if event.keycode != KEY_ESCAPE: return
-    if current_page=="garage":
+    var code:int=event.physical_keycode if event.physical_keycode!=0 else event.keycode
+    var configured := String(preferences.get("controls",{}).get("menu","Escape"))
+    var same_menu_key := (configured=="Escape" and code==KEY_ESCAPE) or (configured.begins_with("Key") and configured.length()==4 and code==configured.unicode_at(3))
+    if event.keycode!=KEY_ESCAPE and not (pause_active and same_menu_key): return
+    if pause_active and current_page in ["pause","settings"]:
+        _back_from_page()
+        get_viewport().set_input_as_handled()
+    elif current_page=="garage":
         _close_garage()
         get_viewport().set_input_as_handled()
     elif current_page in ["settings","avatars","confirm","saves","multiplayer","profile"]:

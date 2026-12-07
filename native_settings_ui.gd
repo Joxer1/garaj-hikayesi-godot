@@ -32,7 +32,7 @@ const NORMAL := Color("#e6ecf2")
 const QUIET := Color("#adbacb")
 const MUTED := Color("#a0a9b4")
 const EDGE := Color("#343e49")
-const ACCENT := Color("#f04557")
+const ACCENT := Color("#76e6ed")
 const OFF_SCREEN := "Bu özellik henüz Windows sürümüne bağlı değil."
 const BASE := {
     "resolution":"auto","fullscreen":false,"vsync":true,"fpsLimit":0,"quality":"medium","viewDistance":100,"uiScale":110,
@@ -61,6 +61,7 @@ var apply_button: Button
 var capture_button: Button
 var capture_action := ""
 var art_ready := false
+var section_tween: Tween
 
 static func defaults() -> Dictionary:
     return BASE.duplicate(true)
@@ -120,11 +121,11 @@ func _button(label: String, cb: Callable, active: bool = false) -> Button:
     b.custom_minimum_size.y=36
     b.add_theme_font_size_override("font_size",16)
     b.mouse_default_cursor_shape=Control.CURSOR_POINTING_HAND
-    b.add_theme_stylebox_override("normal",_style(Color("#78141d") if active else Color("#17191c"), Color("#df575c") if active else Color("#3c3b40")))
-    b.add_theme_stylebox_override("hover",_style(Color("#9c232d") if active else Color("#29262a"),Color("#d84b51") if active else Color("#74525a")))
-    b.add_theme_stylebox_override("pressed",_style(Color("#611018"),ACCENT))
+    b.add_theme_stylebox_override("normal",_style(Color("#174b54") if active else Color("#14262f"), Color("#6bd8df") if active else Color("#42616b")))
+    b.add_theme_stylebox_override("hover",_style(Color("#22616d") if active else Color("#1c3a46"),Color("#8bfcff") if active else Color("#679aa9")))
+    b.add_theme_stylebox_override("pressed",_style(Color("#174455"),ACCENT))
     b.add_theme_stylebox_override("disabled",_style(Color("#171d25"),Color("#343c48")))
-    var outline := _style(Color.TRANSPARENT,Color("#fa8b98"))
+    var outline := _style(Color.TRANSPARENT,Color("#aaffff"))
     outline.set_border_width_all(2)
     b.add_theme_stylebox_override("focus",outline)
     b.add_theme_color_override("font_color",NORMAL)
@@ -152,10 +153,13 @@ func _assemble() -> void:
     nav=GridContainer.new()
     nav.add_theme_constant_override("h_separation",4)
     nav.add_theme_constant_override("v_separation",5)
-    layout.add_child(nav)
+    # A shared tab strip for home and gameplay, like the pause dashboard.
+    add_child(nav)
+    move_child(nav,0)
     separator=VSeparator.new()
     separator.modulate=Color("#73869e")
     layout.add_child(separator)
+    separator.hide()
     body=VBoxContainer.new()
     body.size_flags_horizontal=Control.SIZE_EXPAND_FILL
     body.custom_minimum_size.x=0
@@ -173,11 +177,12 @@ func _assemble() -> void:
     image.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
     image.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED
     image.custom_minimum_size=Vector2(160,125)
-    if ResourceLoader.exists(ART_PATH): image.texture=load(ART_PATH)
+    if ResourceLoader.exists("res://native_ui/menu-roadster.webp"): image.texture=load("res://native_ui/menu-roadster.webp")
+    elif ResourceLoader.exists(ART_PATH): image.texture=load(ART_PATH)
     elif ResourceLoader.exists("res://web/menu-showroom.webp"): image.texture=load("res://web/menu-showroom.webp")
     art_ready=image.texture!=null
     image_box.add_child(image)
-    image_box.add_child(_label("GALERİ / GÖRÜNTÜ PROFİLİ",10,QUIET))
+    image_box.add_child(_label("GARAJ HİKÂYESİ  /  VİTRİN",11,QUIET))
     var actions := HBoxContainer.new()
     actions.alignment=BoxContainer.ALIGNMENT_END
     actions.add_theme_constant_override("separation",8)
@@ -196,11 +201,11 @@ func _responsive() -> void:
     var width := size.x
     var narrow := width>0 and width<630
     layout.vertical=narrow
-    nav.columns=3 if narrow else 1
-    nav.custom_minimum_size.x=0 if narrow else 144
+    nav.columns=3 if narrow else 6
+    nav.custom_minimum_size.x=0
     for node: Control in nav.get_children(): node.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-    separator.visible=not narrow
-    art.visible=current==0 and art_ready and (width==0 or width>=775)
+    separator.hide()
+    art.visible=art_ready and (width==0 or width>=775)
 
 func _draw() -> void:
     _cancel_capture()
@@ -209,9 +214,9 @@ func _draw() -> void:
             parent.remove_child(child)
             child.queue_free()
     for i in range(NAMES.size()):
-        var button := _button(ICONS[i]+"   "+NAMES[i],_switch.bind(i),i==current)
-        button.alignment=HORIZONTAL_ALIGNMENT_LEFT
-        button.add_theme_font_size_override("font_size",16)
+        var button := _button(NAMES[i].to_upper(),_switch.bind(i),i==current)
+        button.alignment=HORIZONTAL_ALIGNMENT_CENTER
+        button.add_theme_font_size_override("font_size",14)
         nav.add_child(button)
     body.add_child(_label(HEADINGS[current],21,Color.WHITE))
     match current:
@@ -241,15 +246,23 @@ func _draw() -> void:
         3:
             for action in COMMANDS: _binding(action)
         4:
-            _toggle("multiplayer.publicRooms","Yeni odalar herkese açık","Windows sürümünde çevrim içi odalar henüz yok.",false)
-            _choice("multiplayer.maxPlayers","Varsayılan oyuncu limiti",[[2,"2"],[3,"3"],[4,"4"],[5,"5"],[6,"6"],[7,"7"],[8,"8"]],"",false)
+            var online := not String(ProjectSettings.get_setting("garaj/online/relay_url","")).is_empty()
+            body.add_child(_label("İnternet odaları davet koduyla, yerel ağ odaları IP adresiyle açılır." if online else "Bu sürümde yerel ağ odaları IP adresiyle açılır.",15,QUIET))
+            _choice("multiplayer.maxPlayers","Varsayılan oyuncu limiti",[[2,"2"],[3,"3"],[4,"4"],[5,"5"],[6,"6"],[7,"7"],[8,"8"]])
         5:
             _choice("language","Arayüz dili",[["tr","Türkçe"],["en","English"]],"İngilizce çeviri bu sürümde yok.",false)
     _responsive()
 
 func _switch(index: int) -> void:
+    if index==current: return
+    if section_tween != null: section_tween.kill()
     current=index
     _draw()
+    body.modulate.a=1.0
+    if DisplayServer.get_name()!="headless":
+        body.modulate.a=.22
+        section_tween=create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+        section_tween.tween_property(body,"modulate:a",1.0,.18)
 
 func _enabled(key: String, default: bool) -> bool:
     return bool(supported_override.get(key,default))
@@ -289,8 +302,8 @@ func _choice(key: String, label: String, options: Array, note: String = "", supp
     choose.clip_text=true
     choose.size_flags_vertical=Control.SIZE_SHRINK_CENTER
     choose.disabled=not enabled
-    choose.add_theme_stylebox_override("normal",_style(Color("#17191c"),Color("#48434a")))
-    choose.add_theme_stylebox_override("hover",_style(Color("#29262a"),Color("#74525a")))
+    choose.add_theme_stylebox_override("normal",_style(Color("#14262f"),Color("#4c656e")))
+    choose.add_theme_stylebox_override("hover",_style(Color("#1c3a46"),Color("#679aa9")))
     choose.add_theme_stylebox_override("pressed",_style(Color("#161a24"),ACCENT))
     choose.add_theme_stylebox_override("disabled",_style(Color("#1b212b"),Color("#343b44")))
     for option in options: choose.add_item(String(option[1]))
@@ -320,8 +333,8 @@ static var _switch_images: Dictionary = {}
 func _toggle_icon(checked: bool, enabled: bool) -> Texture2D:
     var key := str(checked)+str(enabled)
     if _switch_images.has(key): return _switch_images[key]
-    var fill_value := "#b12636" if checked and enabled else "#18212d"
-    var border_value := "#ff6475" if checked and enabled else "#556272"
+    var fill_value := "#277781" if checked and enabled else "#18212d"
+    var border_value := "#8af7ff" if checked and enabled else "#556272"
     var dot_color := "#f8faff" if enabled else "#748091"
     var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="44" height="22"><rect x="1" y="1" width="42" height="20" rx="10" fill="%s" stroke="%s"/><circle cx="%d" cy="11" r="7" fill="%s"/></svg>' % [fill_value,border_value,33 if checked else 11,dot_color]
     var img := Image.new()
@@ -343,7 +356,7 @@ func _range(key: String, label: String, spec: Array, note: String = "", supporte
     slider.editable=enabled
     slider.add_theme_stylebox_override("slider",_style(Color("#354455"),Color("#354455")))
     slider.add_theme_stylebox_override("grabber_area",_style(ACCENT,ACCENT))
-    slider.add_theme_stylebox_override("grabber_area_highlight",_style(Color("#ff6776"),ACCENT))
+    slider.add_theme_stylebox_override("grabber_area_highlight",_style(Color("#80e4ed"),ACCENT))
     var number := _label(_range_label(slider.value,spec),14)
     number.custom_minimum_size.x=38
     number.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
@@ -364,8 +377,8 @@ func _binding(action: String) -> void:
     b.text=_friendly(draft.controls[action])
     b.custom_minimum_size=Vector2(146,30)
     b.size_flags_vertical=Control.SIZE_SHRINK_CENTER
-    b.add_theme_stylebox_override("normal",_style(Color("#17191c"),Color("#48434a")))
-    b.add_theme_stylebox_override("hover",_style(Color("#29262a"),Color("#74525a")))
+    b.add_theme_stylebox_override("normal",_style(Color("#14262f"),Color("#4c656e")))
+    b.add_theme_stylebox_override("hover",_style(Color("#1c3a46"),Color("#679aa9")))
     b.add_theme_stylebox_override("pressed",_style(Color("#161a24"),ACCENT))
     b.pressed.connect(func():
         _cancel_capture()
