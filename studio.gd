@@ -18,6 +18,9 @@ var drag_id := -1
 var angle_button: Button
 var light_button: Button
 var reflect_button: Button
+var quality_button: Button
+var high_quality := true
+var relight: OmniLight3D
 
 func _ready() -> void:
     Engine.max_fps = 60
@@ -25,6 +28,10 @@ func _ready() -> void:
     build_room()
     setup_camera()
     setup_interface()
+    var is_mobile := get_viewport().get_visible_rect().size.aspect() < 0.95
+    if OS.has_feature("web"):
+        is_mobile = bool(JavaScriptBridge.eval("matchMedia('(pointer: coarse)').matches")) or is_mobile
+    apply_quality(not is_mobile)
     if "--capture" in OS.get_cmdline_user_args():
         await get_tree().create_timer(1.7).timeout
         var img := get_viewport().get_texture().get_image()
@@ -83,21 +90,32 @@ func build_lighting() -> void:
     hdr.sky_rotation = Vector3(0, deg_to_rad(24), 0)
     hdr.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
     hdr.ambient_light_color = Color("#eac6a8")
-    hdr.ambient_light_energy = 0.43
+    hdr.ambient_light_energy = 0.32
+    hdr.adjustment_enabled = true
+    hdr.adjustment_contrast = 1.07
+    hdr.adjustment_saturation = 0.93
     hdr.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
     hdr.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-    hdr.tonemap_exposure = 1.05
+    hdr.tonemap_exposure = 1.0
+    hdr.glow_intensity = 0.39
+    hdr.glow_strength = 0.75
+    hdr.glow_bloom = 0.055
+    hdr.glow_hdr_threshold = 1.18
+    hdr.ssao_radius = 1.1
+    hdr.ssao_intensity = 1.38
+    hdr.ssao_power = 1.45
     world.environment = hdr
     add_child(world)
 
     sun = DirectionalLight3D.new()
     sun.name = "Akşam güneşi"
     sun.rotation_degrees = Vector3(-23, -66, 0)
-    sun.light_color = Color("#ffbf79")
+    sun.light_color = Color("#ffca93")
     sun.light_energy = 1.42
     sun.shadow_enabled = true
     sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-    sun.directional_shadow_max_distance = 30.0
+    sun.directional_shadow_max_distance = 22.0
+    sun.light_angular_distance = 1.15
     sun.shadow_bias = 0.035
     sun.shadow_normal_bias = 0.65
     add_child(sun)
@@ -110,6 +128,13 @@ func build_lighting() -> void:
     fill.omni_range = 9.0
     fill.omni_attenuation = 1.3
     add_child(fill)
+    relight = OmniLight3D.new()
+    relight.name = "Banko üzerinde yumuşak dolgu"
+    relight.position = Vector3(1.8,2.55,-3.30)
+    relight.light_color = Color("#f3c298")
+    relight.light_energy = 0.55
+    relight.omni_range = 4.6
+    add_child(relight)
 
     mirror = ReflectionProbe.new()
     mirror.name = "Bir kez hesaplanan içeriden yansıma"
@@ -117,7 +142,7 @@ func build_lighting() -> void:
     mirror.size = Vector3(12.5, 4.4, 11.8)
     mirror.box_projection = true
     mirror.interior = true
-    mirror.intensity = 0.69
+    mirror.intensity = 0.88
     mirror.enable_shadows = false
     mirror.update_mode = ReflectionProbe.UPDATE_ONCE
     add_child(mirror)
@@ -134,7 +159,7 @@ func build_room() -> void:
     var plaster := simple(Color("#625341"))
     var ochre := simple(Color("#ad691d"),0.7)
     var glass := ShaderMaterial.new()
-    glass.shader = preload("res://glass.gdshader")
+    glass.shader = preload("res://quality_glass.gdshader")
     var lamp_skin := simple(Color("#ffc27b"),0.18)
     lamp_skin.emission_enabled = true
     lamp_skin.emission = Color("#ff9c4d")
@@ -142,11 +167,15 @@ func build_room() -> void:
     var tube := simple(Color("#ffe7ba"),0.15)
     tube.emission_enabled = true
     tube.emission = Color("#ffbd79")
-    tube.emission_energy_multiplier = 3.0
+    tube.emission_energy_multiplier = 3.8
     var accent := simple(Color("#c08d47"),0.52,0.23)
 
     box("Zemin beton",Vector3(0,-0.1,0),Vector3(12.1,0.2,11.25),concrete,false)
-    box("Dış zemin",Vector3(-1,-0.17,-12.6),Vector3(31.0,0.2,14.9),simple(Color("#514e43")),false)
+    var paving := orm("Paving",Vector3(7.2,5.4,1),0.66,Color("#b5a797"))
+    box("Dış taş zemin",Vector3(-1,-0.17,-12.6),Vector3(31.0,0.20,14.9),paving,false)
+    box("Sol taş geçit",Vector3(-7.47,-0.16,-1.80),Vector3(2.52,0.19,12.50),paving,false)
+    for i in range(6):
+        box("Beton dış bordür",Vector3(-7.92,0.012,-5.45+i*1.55),Vector3(0.17,0.18,1.52),plaster)
     box("Tavan kaplaması",Vector3(0,3.84,0),Vector3(12.4,0.16,11.5),ceiling)
     for i in range(5):
         box("Tavan kiriş",Vector3(0,3.64,-5.05+i*2.50),Vector3(12.25,0.20,0.20),dark)
@@ -204,9 +233,12 @@ func build_room() -> void:
     for x: float in [-0.45,0.79,2.06]:
         box("Banko köşe profili",Vector3(x,0.435,-3.61),Vector3(0.043,0.83,0.036),dark)
     var ivory := simple(Color("#b8a788"),0.53)
-    var off_screen := simple(Color("#252e24"),0.19,0.08)
-    box("CRT gövde",Vector3(1.47,1.19,-4.24),Vector3(0.43,0.37,0.37),ivory)
-    box("CRT ekran",Vector3(1.47,1.21,-4.045),Vector3(0.35,0.256,0.021),off_screen)
+    if ResourceLoader.exists("res://assets/RetroScreen.glb"):
+        prop("res://assets/RetroScreen.glb",Vector3(1.48,1.016,-4.29),.35,0.0)
+    else:
+        var off_screen := simple(Color("#252e24"),0.19,0.08)
+        box("CRT gövde",Vector3(1.47,1.19,-4.24),Vector3(0.43,0.37,0.37),ivory)
+        box("CRT ekran",Vector3(1.47,1.21,-4.045),Vector3(0.35,0.256,0.021),off_screen)
     box("Retro klavye",Vector3(1.47,1.028,-3.92),Vector3(0.40,0.043,0.16),ivory)
     box("Dosya dolabı",Vector3(2.59,0.89,-5.09),Vector3(0.52,1.78,0.57),dark)
     for i in range(4):
@@ -221,19 +253,65 @@ func build_room() -> void:
     brand.outline_size = 0
     brand.position = Vector3(0.8,2.43,-5.317)
     add_child(brand)
-    prop("res://assets/chair.glb",Vector3(0.1,0,-3.08),0.88,165.0)
-    prop("res://assets/chair.glb",Vector3(3.54,0,-4.23),0.90,0.0)
-    prop("res://assets/plant.glb",Vector3(4.45,0,-4.49),1.30,0.0)
+    # Ready-made photogrammetry/PBR pieces, kept at real-world scale.
+    prop("res://assets/Lounge.glb",Vector3(0.48,0.01,-3.10),0.86,147.0)
+    prop("res://assets/Lounge.glb",Vector3(3.48,0.025,-4.33),0.85,-20.0)
+    var planter := MeshInstance3D.new()
+    var pot := CylinderMesh.new()
+    pot.top_radius = 0.205
+    pot.bottom_radius = 0.152
+    pot.height = 0.36
+    pot.radial_segments = 28
+    planter.mesh = pot
+    planter.material_override = simple(Color("#694637"),0.72)
+    planter.position = Vector3(4.78,.18,-4.73)
+    add_child(planter)
+    prop("res://assets/Calathea.glb",Vector3(4.78,.34,-4.73),.93,33.0,"_b")
+    prop("res://assets/ToolChest.glb",Vector3(-1.75,0.01,-4.98),0.78,8.0)
+    prop("res://assets/WallClock.glb",Vector3(4.20,2.24,-5.36),0.44,0.0)
+    var ledger := simple(Color("#524039"),0.82)
+    for i in range(3):
+        box("Tezgahta katalog",Vector3(0.34 + i*.05,1.017 + i*.016,-4.05),Vector3(.26,.015,.21),ledger if i%2==0 else ivory,false)
+    var poster_frame := simple(Color("#363128"),0.48)
+    var paper := simple(Color("#d8c09a"),0.90)
+    for x: float in [-1.78,3.42,5.05]:
+        box("Atölye çerçevesi",Vector3(x,1.86,-5.407),Vector3(.40,.56,.028),poster_frame,false)
+        box("Çerçeveli kâğıt",Vector3(x,1.86,-5.390),Vector3(.33,.49,.008),paper,false)
+        for i in range(5):
+            box("Kâğıt baskı çizgisi",Vector3(x,1.72+i*.064,-5.384),Vector3(.23 - .015*(i%3),.013,.003),ledger,false)
+    floor_contact(Vector3(0.81,.003,-4.05), Vector2(3.5,1.45), .43)
+    floor_contact(Vector3(.48,.005,-3.10), Vector2(1.22,1.13), .38)
+    floor_contact(Vector3(-1.75,.004,-4.98), Vector2(1.45,.83), .50)
+    floor_contact(Vector3(3.48,.033,-4.31), Vector2(1.12,1.01), .38)
+    floor_contact(Vector3(4.78,.005,-4.73), Vector2(.72,.70), .45)
     box("Sehpa",Vector3(3.67,0.35,-3.48),Vector3(0.83,0.08,0.54),wood)
     for x: float in [3.32,4.02]:
         for z: float in [-3.69,-3.27]:
             box("Sehpa ayağı",Vector3(x,0.16,z),Vector3(0.034,0.32,0.034),dark)
 
-func prop(path: String, pos: Vector3, height: float, rotate: float) -> void:
+func floor_contact(pos: Vector3, size: Vector2, strength: float) -> void:
+    var m := ShaderMaterial.new()
+    m.shader = preload("res://floor_contact.gdshader")
+    m.set_shader_parameter("intensity",strength)
+    var quad := PlaneMesh.new()
+    quad.size = size
+    var stamp := MeshInstance3D.new()
+    stamp.mesh = quad
+    stamp.position = pos
+    stamp.material_override = m
+    stamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    add_child(stamp)
+
+func prop(path: String, pos: Vector3, height: float, rotate: float, one_variant: String = "") -> void:
     var packed := load(path) as PackedScene
     if packed == null:
         return
     var object := packed.instantiate() as Node3D
+    if not one_variant.is_empty():
+        for variant in object.get_children():
+            if not String(variant.name).ends_with(one_variant):
+                object.remove_child(variant)
+                variant.queue_free()
     add_child(object)
     var bounds := AABB()
     var set := false
@@ -268,9 +346,12 @@ func set_angle(index: int) -> void:
     if index == 0:
         view.position = Vector3(-0.40,1.48,5.03)
         view.look_at(Vector3(-1.45,1.43,-4.10))
+    elif index == 1:
+        view.position = Vector3(-2.87,1.36,1.77)
+        view.look_at(Vector3(1.33,1.06,-3.92))
     else:
-        view.position = Vector3(-3.10,1.18,2.77)
-        view.look_at(Vector3(0.8,1.02,-3.86))
+        view.position = Vector3(2.66,1.22,-0.74)
+        view.look_at(Vector3(3.87,0.78,-4.03))
     yaw = view.rotation.y
     pitch = view.rotation.x
 
@@ -285,6 +366,17 @@ func toggle_reflection() -> void:
     mirror.visible = shine
     hdr.reflected_light_source = Environment.REFLECTION_SOURCE_SKY if shine else Environment.REFLECTION_SOURCE_DISABLED
     reflect_button.text = "Yansıma: açık" if shine else "Yansıma: kapalı"
+
+func apply_quality(on: bool) -> void:
+    high_quality = on
+    hdr.ssao_enabled = on and not OS.has_feature("web")
+    hdr.glow_enabled = on
+    relight.visible = on
+    mirror.intensity = 0.88 if on else 0.66
+    var vp := get_viewport()
+    vp.msaa_3d = Viewport.MSAA_DISABLED
+    vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if on else Viewport.SCREEN_SPACE_AA_DISABLED
+    quality_button.text = "Kalite: üst" if on else "Kalite: hafif"
 
 func setup_interface() -> void:
     var plane := CanvasLayer.new()
@@ -312,15 +404,19 @@ func setup_interface() -> void:
     ribbon.add_theme_constant_override("separation",7)
     angle_button = Button.new()
     angle_button.text = "Kamera açısı"
-    angle_button.pressed.connect(func(): set_angle(1-angle))
+    angle_button.pressed.connect(func(): set_angle((angle+1)%3))
     light_button = Button.new()
     light_button.text = "Güneş: açık"
     light_button.pressed.connect(toggle_sun)
     reflect_button = Button.new()
     reflect_button.text = "Yansıma: açık"
     reflect_button.pressed.connect(toggle_reflection)
-    for button: Button in [angle_button, light_button, reflect_button]:
-        button.custom_minimum_size = Vector2(104,46)
+    quality_button = Button.new()
+    quality_button.text = "Kalite: üst"
+    quality_button.pressed.connect(func(): apply_quality(not high_quality))
+    for button: Button in [angle_button, light_button, reflect_button, quality_button]:
+        button.custom_minimum_size = Vector2(85,46)
+        button.add_theme_font_size_override("font_size",14)
         button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
         ribbon.add_child(button)
     compact = Label.new()
@@ -332,7 +428,7 @@ func setup_interface() -> void:
 func _process(delta: float) -> void:
     measure += delta
     if measure > 0.65 and is_instance_valid(compact):
-        compact.text = "Godot  ·  %d FPS" % Engine.get_frames_per_second()
+        compact.text = "Godot  ·  %s" % ("Üst kalite" if high_quality else "Hafif kalite")
         measure = 0.0
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -350,6 +446,8 @@ func _unhandled_input(event: InputEvent) -> void:
     elif event is InputEventKey and event.pressed and not event.echo:
         if event.keycode == KEY_1: set_angle(0)
         if event.keycode == KEY_2: set_angle(1)
+        if event.keycode == KEY_3: set_angle(2)
+        if event.keycode == KEY_Q: apply_quality(not high_quality)
         if event.keycode == KEY_R: toggle_reflection()
         if event.keycode == KEY_L: toggle_sun()
 
