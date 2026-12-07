@@ -37,7 +37,7 @@ func _ready() -> void:
     setup_camera()
     is_mobile = get_viewport().get_visible_rect().size.aspect() < 0.95
     if OS.has_feature("web"):
-        is_mobile = bool(JavaScriptBridge.eval("matchMedia('(pointer: coarse)').matches")) or is_mobile
+        is_mobile = bool(JavaScriptBridge.eval("matchMedia('(pointer: coarse)').matches"))
     setup_interface()
     if is_mobile:
         toggle_reflection()
@@ -123,11 +123,13 @@ func build_lighting() -> void:
     sun.light_color = Color("#ffca93")
     sun.light_energy = 1.60
     sun.shadow_enabled = true
-    sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+    # One map avoids cascade seams crossing the thin window frames while walking.
+    sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
     sun.directional_shadow_max_distance = 22.0
-    sun.light_angular_distance = 1.15
+    sun.directional_shadow_fade_start = 0.72
+    sun.light_angular_distance = 0.0
     sun.shadow_bias = 0.035
-    sun.shadow_normal_bias = 0.65
+    sun.shadow_normal_bias = 0.72
     add_child(sun)
 
     fill = OmniLight3D.new()
@@ -474,7 +476,12 @@ func setup_interface() -> void:
         touch_hint.add_theme_color_override("font_color",Color(1.0,.91,.73,.60))
 
 func _process(_delta: float) -> void:
-    compact.text = "Sol taraf: yürü  ·  Sağ taraf: bak" if is_mobile else "WASD: yürü  ·  Fareyi sürükle: bak"
+    if is_mobile:
+        compact.text = "Sol taraf: yürü  ·  Sağ taraf: bak"
+    elif Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+        compact.text = "WASD: yürü  ·  Esc: fareyi bırak"
+    else:
+        compact.text = "Yürümek için WASD  ·  Etrafa bakmak için sahneye tıkla"
 
 func solid(pos: Vector3, size: Vector3) -> void:
     var body := StaticBody3D.new()
@@ -528,6 +535,8 @@ func _notification(what: int) -> void:
         drag_id = -1
         move_touch = -1
         touch_move = Vector2.ZERO
+        if not is_mobile and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+            Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func _unhandled_input(event: InputEvent) -> void:
     if not is_instance_valid(view):
@@ -553,9 +562,15 @@ func _unhandled_input(event: InputEvent) -> void:
                 touch_move = Vector2.ZERO
         elif event.index == drag_id:
             turn_camera(event.relative)
-    elif event is InputEventMouseMotion and not is_mobile and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
-        turn_camera(event.relative)
+    elif event is InputEventMouseButton and not is_mobile:
+        if event.button_index == MOUSE_BUTTON_LEFT and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+            # Web pointer lock must be requested directly during user input.
+            Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+    elif event is InputEventMouseMotion and not is_mobile and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+        turn_camera(event.screen_relative)
     elif event is InputEventKey and event.pressed and not event.echo:
+        if event.keycode == KEY_ESCAPE and not is_mobile:
+            Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
         if event.keycode == KEY_1: set_angle(0)
         if event.keycode == KEY_2: set_angle(1)
         if event.keycode == KEY_3: set_angle(2)

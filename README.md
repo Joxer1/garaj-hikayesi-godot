@@ -34,3 +34,6 @@ Godot Compatibility / WebGL 2: masaüstünde varsayılan Üst kalite, dokunmatik
 WASD veya oklar: gezinme. Fareyi sürükle: bakış. Telefonda sol tarafı sürükle: yürü, sağ tarafı sürükle: bak. Üst kalite, galerideki sarkıtların yerel ışıklarını açar. Yalnız güneş gölge haritası kullanır.
 - [Coffee Table Round 01](https://polyhaven.com/a/coffee_table_round_01), [Concrete Floor Worn 02](https://polyhaven.com/a/concrete_floor_worn_02), [Concrete Wall 005](https://polyhaven.com/a/concrete_wall_005): Poly Haven, CC0. Zeminin pürüzlülüğü iç mekâna göre yeniden ayarlandı; orijinal renk ve normal detayları korunur.
 - Yayın paketi gzip ile küçültülür. Web motoru birebir aynı ise önceki sürümün motor dosyası kullanılır.
+
+## 0.3.1 · Fare ve gölgeler
+Masaüstünde sahneye bir kez tıkla, basılı tutmadan fareyle etrafa bak. Escape imleci serbest bırakır. Dokunmatik giriş aynı kaldı. Güneş tek gölge haritası kullanır; pencere gölgelerinde iki haritanın sınırı artık yoktur.
