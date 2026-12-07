@@ -1,4 +1,4 @@
-import {getSettings,renderSettings} from './settings.js';
+import {getSettings,gameSettings,renderSettings} from './settings.js';
 import {getSaves,getLatestSave,makeSave,updateSave,renderSaves} from './saves.js';
 import {createGuestSession,initRooms} from './rooms.js';
 import {initAudio,setAudioVolumes,playCue,wireMenuAudio,setAudioMode} from './audio.js';
@@ -7,7 +7,7 @@ const $=s=>document.querySelector(s);
 const frame=$('#game-frame'), view=$('#view-panel'), content=$('#view-content'), title=$('#view-title');
 const describe=$('#menu-status'), main=$('#main-menu');
 const roomsPane=document.createElement('div');
-const enabledSettings=['headBob','headBobStrength','cameraSway','cameraSwayStrength','runCamera','cameraSmoothing','resolution','fullscreen','fpsLimit','quality','viewDistance','shadowQuality','textureQuality','lightingPeriod','shadowDistance','reflectionQuality','floorGloss','sunStrength','dynamicShadows','sensitivity','fov','tutorial','autosave','economy','volume','controls','multiplayer.publicRooms','multiplayer.maxPlayers','language'];
+const enabledSettings=['headBob','headBobStrength','cameraSway','cameraSwayStrength','runCamera','cameraSmoothing','fullscreen','fpsLimit','quality','sensitivity','fov','tutorial','autosave','economy','volume','controls','multiplayer.publicRooms','multiplayer.maxPlayers','language'];
 const names=['Deniz','Emir','Selin','Aras'];
 const catalog=[
  {id:'city',name:'City Compact',price:7200,resale:6000},
@@ -158,8 +158,12 @@ function continueGame(){
 function applySettings(s) {
  setAudioVolumes(s.volume);
  if(ready&&!parked){
-   const signature=JSON.stringify(s);
-   if(signature!==sentSettings){post('settings',{settings:s});sentSettings=signature;}
+   const graphics=gameSettings(s,{
+     coarse:matchMedia('(pointer: coarse)').matches,
+     height:Math.round(frame.clientHeight*(devicePixelRatio||1))
+   });
+   const signature=JSON.stringify(graphics);
+   if(signature!==sentSettings){post('settings',{settings:graphics});sentSettings=signature;}
  }
  document.documentElement.lang=s.language==='en'?'en':'tr';
  const english={continue:'Continue',new:'New Game',multiplayer:'Multiplayer',load:'Load Game',settings:'Settings',exit:'Exit'};
@@ -448,6 +452,8 @@ document.addEventListener('click',e=>{
 });
 $('#profile-button').addEventListener('click',()=>promptName(undefined,true));
 $('#version-label').textContent=document.documentElement.dataset.version||'Galeri';
+let graphicsResize=0;
+addEventListener('resize',()=>{clearTimeout(graphicsResize);graphicsResize=setTimeout(()=>{if(playing)applySettings(settings());},200);});
 setInterval(()=>{if(playing&&settings().autosave)manualSave(false)},18000);
 addEventListener('pagehide',()=>{if(playing&&settings().autosave)manualSave(false)});
 initAudio();wireMenuAudio(document);applySettings(settings());showProfile();

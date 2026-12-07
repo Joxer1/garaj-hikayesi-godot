@@ -1,8 +1,6 @@
 const KEY = 'garaj.settings.v1';
 const defaults = {
-  resolution: 'auto', fullscreen: false, vsync: true, fpsLimit: 0,
-  quality: 'medium', viewDistance: 80, shadowQuality: 'medium', textureQuality: 'medium', lightingPeriod:'day',
-  shadowDistance:22,reflectionQuality:'local',floorGloss:70,sunStrength:78,dynamicShadows:false,
+  fullscreen: false, fpsLimit: 0, quality: 'medium',
   sensitivity: 1, fov: 75, headBob:true, headBobStrength:68, cameraSway:true, cameraSwayStrength:44, runCamera:true, cameraSmoothing:25, tutorial: true, autosave: true, damage: true,
   economy: 'normal', traffic: 50, customers: 50,
   volume: {master: 100, menu: 65, ui: 75, game: 85, engine: 75, mechanics: 75, ambience: 65, music: 50, npc: 75},
@@ -11,6 +9,23 @@ const defaults = {
   language:'tr', multiplayer:{publicRooms:true,maxPlayers:8}
 };
 const clone = v => JSON.parse(JSON.stringify(v));
+const profiles = Object.freeze({
+  low:    {height:720,  mobileHeight:560, viewDistance:42, shadowQuality:'low',    shadowDistance:12, textureQuality:'low',    reflectionQuality:'sky', floorGloss:63},
+  medium: {height:900,  mobileHeight:720, viewDistance:65, shadowQuality:'medium', shadowDistance:21, textureQuality:'medium', reflectionQuality:'local', floorGloss:74},
+  high:   {height:1200, mobileHeight:900, viewDistance:85, shadowQuality:'high',   shadowDistance:30, textureQuality:'high',   reflectionQuality:'local', floorGloss:81}
+});
+const validQuality = value => Object.hasOwn(profiles,value) ? value : 'medium';
+export function gameSettings(saved,{coarse=false,height=0}={}) {
+  const quality=validQuality(saved.quality);
+  const {height:target, mobileHeight, ...shading}=profiles[quality];
+  const budget=coarse?mobileHeight:target;
+  return {...saved,...shading,quality,
+    resolution:height>budget?'1280x'+budget:'auto',
+    lightingPeriod:'day',sunStrength:78,
+    dynamicShadows:quality==='high'&&!coarse,
+    ...(coarse?{shadowQuality:quality==='high'?'medium':shading.shadowQuality,shadowDistance:Math.min(shading.shadowDistance,21),reflectionQuality:'sky'}:{})
+  };
+}
 let active = null;
 export function getSettings() {
   if (active) return clone(active);
@@ -25,6 +40,7 @@ export function getSettings() {
       }
     } else if (typeof value === typeof result[k]) result[k] = value;
   }
+  result.quality=validQuality(result.quality);
   return result;
 }
 export function storeSettings(settings) {
@@ -34,17 +50,9 @@ export function storeSettings(settings) {
 const qual = [['low','Düşük'],['medium','Orta'],['high','Yüksek']];
 const categories = {
   'Görüntü':[
-    ['resolution','Çözünürlük',[['auto','Otomatik'],['1280x720','1280 × 720'],['1920x1080','1920 × 1080'],['2560x1440','2560 × 1440']],'Tarayıcı penceresi değil, oyun görüntüsü ölçeklenir.'],
-    ['fullscreen','Tam ekran','bool'],['vsync','V-Sync','bool','Tarayıcı ekran eşzamanlamasını kendisi yönetir.'],
-    ['fpsLimit','FPS limiti',[[0,'Sınırsız'],[30,'30'],[60,'60'],[120,'120'],[144,'144']]],
-    ['quality','Grafik kalitesi',qual],['viewDistance','Görüş mesafesi',[25,100,5,'%'],'','range'],
-    ['textureQuality','Kaplama kalitesi',qual],['lightingPeriod','Galeri aydınlatması',[['day','Sabah'],['night','Akşam']]],
-    ['sunStrength','Güneş gücü',[0,100,2,'%'],'İç mekân ışıkları güneşten bağımsızdır.','range'],
-    ['shadowQuality','Güneş gölgesi',[['off','Kapalı'],['low','Hafif'],['medium','Dengeli'],['high','Yüksek']]],
-    ['shadowDistance','Gölge mesafesi',[8,38,1,' m'],'Hafif profilde en fazla 14 m.','range'],
-    ['dynamicShadows','Araç ve karakter gölgeleri','bool','Küçük dekorlar gölge haritasına girmez.'],
-    ['reflectionQuality','Yansımalar',[['off','Kapalı'],['sky','Gökyüzü'],['local','Galeri + gökyüzü']],'Galeri yansıması bir kez hesaplanır.'],
-    ['floorGloss','Zemin parlaklığı',[0,100,1,'%'],'','range']],
+    ['quality','Grafik kalitesi',qual,'Çözünürlüğü, dokuları, gölgeleri ve yansımaları birlikte ayarlar.'],
+    ['fullscreen','Tam ekran','bool'],
+    ['fpsLimit','FPS limiti',[[0,'Sınırsız'],[30,'30'],[60,'60'],[120,'120'],[144,'144']]]],
   'Oynanış':[
     ['sensitivity','Kamera hassasiyeti',[.2,3,.1,'×'],'','range'], ['fov','Kamera görüş açısı',[55,105,1,'°'],'','range'],
     ['headBob','Adım kamera hareketi','bool'],['headBobStrength','Adım hareketi şiddeti',[0,100,1,'%'],'','range'],['cameraSway','Kamera ağırlık aktarımı','bool'],['cameraSwayStrength','Ağırlık aktarımı şiddeti',[0,100,1,'%'],'','range'],['runCamera','Koşu kamera hareketi','bool'],['cameraSmoothing','Kamera yumuşatma',[0,100,1,'%'],'','range'],['motionBlur','Motion Blur','bool','Web akıcılığı için devre dışı.'],['tutorial','Rehber görevlerini göster','bool'],['autosave','Otomatik kaydet','bool'],['damage','Araç hasarı','bool'],
