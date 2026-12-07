@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: garaj-hikayesi-odalar
+    runtime: python
+    plan: free
+    branch: onizleme/0.5.0-menu
+    rootDir: server
+    buildCommand: python -m pip install -r requirements.txt
+    startCommand: sh ./run.sh
+    healthCheckPath: /api/health
+    envVars:
+      - key: GARAGE_HOST
+        value: 0.0.0.0
+      - key: GARAGE_ORIGINS
+        value: https://joxer1.github.io
+      - key: GARAGE_DB
+        value: /tmp/garaj-odalar.sqlite3
