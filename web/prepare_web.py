@@ -15,7 +15,7 @@ web=Path(__file__).parent
 menu_available = (web/"menu.html").exists()
 index=(src/"index.html").read_text()
 if menu_available:
- index=index.replace("</head>", '<script src="game-bridge.js"></script></head>',1)
+ index=index.replace("</head>", '<link rel="stylesheet" href="cursor.css"><script src="game-bridge.js"></script></head>',1)
 old_engine = Path(sys.argv[4]) if len(sys.argv)>4 else None
 reuse_engine = False
 if old_engine and old_engine.is_file():
@@ -97,7 +97,7 @@ if menu_available:
  menu=(web/"menu.html").read_text().replace("{{GAME_ENTRY}}",stem+".html").replace("<html ",'<html data-version="'+html.escape(version)+'" ',1)
  (dst/"index.html").write_text(menu)
  (dst/(stem+"-menu.html")).write_text(menu)
- for f in ("menu.css","menu.js","game-bridge.js","settings.js","saves.js","rooms.js","audio.js","online-config.js","office.js","office.css","office-showroom.webp"):
+ for f in ("menu.css","cursor.css","menu.js","game-bridge.js","settings.js","saves.js","rooms.js","audio.js","online-config.js","office.js","office.css","office-showroom.webp"):
   if (web/f).exists(): shutil.copyfile(web/f,dst/f)
  for asset in web.iterdir():
   if asset.is_file() and (not asset.name.endswith(".import") and (asset.name.startswith("avatar-") or (asset.name.startswith("turn-") and asset.suffix==".glb") or asset.name.startswith("ui-") or asset.name in ("menu-showroom.webp","UI-FONT-LICENSE.txt","THREE-LICENSE.txt","TURN-AVATAR-SOURCES.md"))): shutil.copyfile(asset,dst/asset.name)
