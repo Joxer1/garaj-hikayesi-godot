@@ -48,6 +48,7 @@ var display_catalog: Node3D
 var loaded_car_models: Dictionary = {}
 var avatar_pool: Array[Node3D] = []
 var avatar_animators: Array[AnimationPlayer] = []
+var native_motion_cache: Dictionary = {}
 const PLAYER_PREFS = "user://avatar.cfg"
 var selected_avatar := 0
 var choosing := false
@@ -1488,6 +1489,7 @@ func build_avatar(index: int) -> void:
     avatar_pool[index] = model
     var players := model.find_children("*","AnimationPlayer",true,false)
     avatar_animators[index] = players[0] as AnimationPlayer if not players.is_empty() else null
+    install_native_motion(avatar_animators[index],index)
 
 func select_avatar(index: int) -> void:
     selected_avatar = posmod(index, AVATAR_NAMES.size())
@@ -1513,12 +1515,33 @@ func select_avatar(index: int) -> void:
     active_clip = StringName()
     play_avatar_clip(&"Idle")
 
-func play_avatar_clip(clip: StringName) -> void:
-    if not is_instance_valid(active_anim) or clip == active_clip or not active_anim.has_animation(clip):
+func install_native_motion(player_anim: AnimationPlayer, avatar_index: int) -> void:
+    # Web and unbundled public checkouts keep using their original animation library.
+    if not is_instance_valid(native_shell) or not is_instance_valid(player_anim):
         return
-    active_clip = clip
-    active_anim.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
-    active_anim.play(clip,.16)
+    var name_ := String(AVATAR_PATHS[avatar_index]).get_file().get_basename()
+    if not native_motion_cache.has(name_):
+        var path := "res://native_motion/" + name_ + ".res"
+        native_motion_cache[name_] = load(path) as AnimationLibrary if ResourceLoader.exists(path) else null
+    if native_motion_cache[name_] != null and not player_anim.has_animation_library(&"garage_motion"):
+        player_anim.add_animation_library(&"garage_motion",native_motion_cache[name_])
+
+
+func _motion_clip(player_anim: AnimationPlayer, clip: StringName) -> StringName:
+    var candidate := StringName("garage_motion/" + String(clip))
+    if player_anim.has_animation(candidate): return candidate
+    return &"Walk" if clip in [&"Run",&"CrouchWalk"] else (&"Idle" if clip==&"CrouchIdle" else clip)
+
+
+func play_avatar_clip(clip: StringName) -> void:
+    if not is_instance_valid(active_anim): return
+    var resolved:=_motion_clip(active_anim,clip)
+    var blend:=.21 if clip in [&"Idle",&"CrouchIdle"] else .15
+    if resolved!=active_clip and active_anim.has_animation(resolved):
+        active_clip=resolved
+        active_anim.get_animation(resolved).loop_mode=Animation.LOOP_LINEAR
+        active_anim.play(resolved,blend)
+    active_anim.speed_scale=1.20 if resolved==&"garage_motion/Walk" else (1.15 if resolved==&"garage_motion/Run" else (.72 if clip==&"CrouchWalk" else 1.0))
 
 func finish_character_picker() -> void:
     if not choosing or not is_instance_valid(active_skin):
@@ -1563,7 +1586,14 @@ func update_perspective(delta: float) -> void:
     if is_instance_valid(active_skin):
         active_skin.visible = camera_pos.distance_to(anchor) >= 1.02
         active_skin.rotation.y = lerp_angle(active_skin.rotation.y,yaw+PI,minf(delta*13.0,1.0)) if delta > 0.0 else yaw+PI
-        play_avatar_clip(&"Walk" if Vector2(player.velocity.x,player.velocity.z).length() > .28 else &"Idle")
+        var moving := Vector2(player.velocity.x,player.velocity.z).length()>.28
+        var crouched := crouch_ratio>.36 and is_instance_valid(native_shell)
+        if not moving:
+            play_avatar_clip(&"CrouchIdle" if crouched else &"Idle")
+        elif crouched:
+            play_avatar_clip(&"CrouchWalk")
+        else:
+            play_avatar_clip(&"Run" if held("sprint") and is_instance_valid(native_shell) else &"Walk")
 
 func picker_input(event: InputEvent) -> void:
     if event is InputEventScreenTouch:
@@ -1969,7 +1999,9 @@ func read_peer(pose: Dictionary) -> void:
         install_stance(skin)
         peers[id]=skin
         var animators := skin.find_children("*","AnimationPlayer",true,false)
-        if not animators.is_empty(): peer_anim[id]=animators[0]
+        if not animators.is_empty():
+            peer_anim[id]=animators[0]
+            install_native_motion(peer_anim[id],av)
     peer_goal[id] = {"pos":point,"yaw":float(pose.yaw)+PI,"crouch":clampf(float(pose.get("crouch",0)),0,1),"walk":String(pose.get("animation","")) in ["walk","run"],"run":pose.get("animation")=="run"}
 
 func read_online_event(event: Dictionary) -> void:
@@ -1997,11 +2029,13 @@ func render_peers(delta: float) -> void:
         stance_ratio(peer,.46 if id == office_user else float(goal.crouch),clampf(delta*12,0,1))
         if peer_anim.has(id):
             var anim: AnimationPlayer = peer_anim[id]
-            var clip := &"Walk" if goal.walk else &"Idle"
+            var crouched := float(goal.crouch)>.36 and is_instance_valid(native_shell)
+            var requested := (&"CrouchWalk" if crouched else (&"Run" if goal.run else &"Walk")) if goal.walk else (&"CrouchIdle" if crouched else &"Idle")
+            var clip := _motion_clip(anim,requested)
             if anim.current_animation != clip and anim.has_animation(clip):
                 anim.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
-                anim.play(clip,.14)
-            anim.speed_scale = 1.35 if goal.run else .7 if float(goal.crouch)>.5 else 1.0
+                anim.play(clip,.21 if not goal.walk else .15)
+            anim.speed_scale=1.20 if clip==&"garage_motion/Walk" else (1.15 if clip==&"garage_motion/Run" else (1.35 if goal.run else (.70 if float(goal.crouch)>.5 else 1.0)))
     for id: String in vehicle_goal:
         if id == current_driver_car: continue
         var g: Dictionary = vehicle_goal[id]

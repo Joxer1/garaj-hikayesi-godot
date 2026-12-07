@@ -2,3 +2,7 @@
 dist/
 web-dist/
 *.log
+
+# Third-party animation payloads belong only in licensed build workspaces.
+/private_mixamo/
+/native_motion/

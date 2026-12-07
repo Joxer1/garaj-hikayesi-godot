@@ -1,0 +1,6 @@
+# Garaj Hikâyesi: Mixamo clips
+Source is not included in the repository. Do not commit raw or extracted Mixamo animation files to the public project. Download the clips on Adobe Mixamo with an authorized Adobe account; prefer FBX, Without Skin, 30 FPS, In Place for the loops. Pick neutral walk, run, idle, and a locomotion stop only if it blends naturally with these specific clips.
+
+The offline GDScript maps arms, legs, head and spine to the rigs shared by Deniz, Emir, Selin and Aras. It uses bind pose orientation to convert rotation tracks and discards position/scale tracks; movement stays under game control. Confirm loop seams, shoulder/foot contact, and blend with the actual downloaded clips before adding a Windows-only animation library. Do not substitute the packaged fallback clips and call them Mixamo.
+
+Private build command: import the three source FBXs as `private_mixamo/Idle.fbx`, `private_mixamo/Walk.fbx` and `private_mixamo/Run.fbx`, then run `godot --headless --path . --import` followed by `godot --headless --path . -s tools/animation/bake_mixamo.gd`. Only the retargeted Godot libraries in `native_motion/` are included in the Windows release, not the FBX sources. Public checkouts and the Web preset keep the bundled fallback animations. Source clips: Adobe Mixamo, Unarmed Idle, Unarmed Walk Forward, Jogging.
