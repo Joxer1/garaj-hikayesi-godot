@@ -46,3 +46,8 @@ Motorun 60 FPS tavanı kaldırıldı; tarayıcı ve ekran yenilemesi sınır ola
 Deniz, Emir, Selin ve Aras. İlk ekranda sürükleyerek modeli döndür; karakteri onaylayınca galeriye girersin. **Karakter** ile sonradan değiştir ve **Görüş / V** ile üçüncü şahsa geç. Seçim cihazda hatırlanır. İskelet, bekleme ve yürüme animasyonları yereldir; bu görsel demoda çok oyunculu sistem yoktur.
 - [MakeHuman / MPFB CC0 çekirdek varlıklar](https://www.makehumancommunity.org/about/license.html) ve [MakeHuman system assets](https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (CC0) kullanıldı. Blender kaynak eklentisinin kodu veya Renderpeople varlıkları bu depoya dahil değildir.
 - Ekranda bir anda yalnızca seçili model bulunur; renk dokuları en fazla 1024 px, saydam detaylar 768 px veya altında.
+
+## 0.4.1 · Cilalı galeri zemini
+[Poly Haven Marble 01](https://polyhaven.com/a/marble_01) (CC0) kullanıldı. 1536 piksel renk, 1024 piksel normal ve 512 piksel birleşik AO/pürüzlülük dokusu tek yüzeyde çalışır. Metal olmayan mermer ile daha mat derzler ayrı yansıma davranışına sahip. **Üst kalite**: kutu düzeltmeli, tek seferlik mekân yansıması; **Hafif kalite**: sahneyi yeniden çizmeden çatı/pencere ışıkları ve mevcut gökyüzü yansıması. Hareketli karakterler statik yansımaya dahil değildir. Gezinirken **4** zemine bakan sabit açıyı açar.
+
+Tarayıcı, ilk başarılı indirmeden sonra sıkıştırılmış Godot motorunu ve en fazla üç sahne sürümünü kendi önbelleğinde tutar. Bir sonraki açılışta dosya tekrardan gerekmez; yeni sürümde yalnız değişen paket indirilir. Tarayıcı depolamayı kapatmış veya temizlemişse normal indirme kullanılır. HTML/PWA çevrimdışı desteği vaat edilmez.

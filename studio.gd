@@ -5,7 +5,7 @@ var view: Camera3D
 var sun: DirectionalLight3D
 var fill: OmniLight3D
 var mirror: ReflectionProbe
-var concrete: ORMMaterial3D
+var gallery_tile: ORMMaterial3D
 var hdr: Environment
 var compact: Label
 var angle := 0
@@ -59,8 +59,6 @@ func _ready() -> void:
     if OS.has_feature("web"):
         is_mobile = bool(JavaScriptBridge.eval("matchMedia('(pointer: coarse)').matches"))
     setup_interface()
-    if is_mobile:
-        toggle_reflection()
     apply_quality(not is_mobile)
     if not "--capture" in OS.get_cmdline_user_args():
         start_character_picker()
@@ -190,11 +188,14 @@ func build_lighting() -> void:
     mirror.interior = true
     mirror.intensity = 0.88
     mirror.enable_shadows = false
+    mirror.cull_mask = 1 # Static geometry only; the selected avatar is on layer 2.
     mirror.update_mode = ReflectionProbe.UPDATE_ONCE
     add_child(mirror)
 
 func build_room() -> void:
-    concrete = orm("StudioFloor",Vector3(3.2,3.2,3.2),0.80,Color("#f5e6d5"),0.13)
+    gallery_tile = orm("ShowroomTile",Vector3(4.05,3.77,1.0),.46,Color("#f1f2f2"))
+    gallery_tile.metallic = 0.0
+    gallery_tile.metallic_specular = .59
     var dark := simple(Color("#302c24"),0.42,0.65)
     dark.albedo_texture = preload("res://assets/IronColor.jpg")
     dark.albedo_color = Color("#f8eee5")
@@ -216,7 +217,15 @@ func build_room() -> void:
     tube.emission_energy_multiplier = 3.8
     var accent := simple(Color("#c08d47"),0.52,0.23)
 
-    box("Zemin beton",Vector3(0,-0.1,0),Vector3(12.1,0.2,11.25),concrete,false)
+    # One draw and no grout geometry or second render camera for reflections.
+    var slab := PlaneMesh.new()
+    slab.size = Vector2(12.1,11.25)
+    var slab_instance := MeshInstance3D.new()
+    slab_instance.name = "Cilalı mermer fayans"
+    slab_instance.mesh = slab
+    slab_instance.material_override = gallery_tile
+    slab_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    add_child(slab_instance)
     var paving := orm("Paving",Vector3(7.2,5.4,1),0.66,Color("#b5a797"))
     box("Dış taş zemin",Vector3(-1,-0.17,-12.6),Vector3(31.0,0.20,14.9),paving,false)
     box("Sol taş geçit",Vector3(-7.47,-0.16,-1.80),Vector3(2.52,0.19,12.50),paving,false)
@@ -402,9 +411,12 @@ func set_angle(index: int) -> void:
     elif index == 1:
         player.position = Vector3(-2.87,.02,1.77)
         view.look_at(Vector3(1.33,1.06,-3.92))
-    else:
+    elif index == 2:
         player.position = Vector3(2.66,.02,-0.74)
         view.look_at(Vector3(3.87,0.78,-4.03))
+    else:
+        player.position = Vector3(2.42,.02,2.70)
+        view.look_at(Vector3(-2.51,.10,-3.40))
     player.velocity = Vector3.ZERO
     yaw = view.rotation.y
     pitch = view.rotation.x
@@ -417,7 +429,7 @@ func toggle_sun() -> void:
 
 func toggle_reflection() -> void:
     shine = not shine
-    mirror.visible = shine
+    mirror.visible = shine and high_quality
     hdr.reflected_light_source = Environment.REFLECTION_SOURCE_SKY if shine else Environment.REFLECTION_SOURCE_DISABLED
     reflect_button.text = "Yansıma: açık" if shine else "Yansıma: kapalı"
 
@@ -428,7 +440,9 @@ func apply_quality(on: bool) -> void:
     relight.visible = on
     for lamp in lights:
         lamp.visible = on
-    mirror.intensity = 0.88 if on else 0.66
+    mirror.visible = on and shine
+    mirror.intensity = .91
+    gallery_tile.normal_scale = .46 if on else .27
     var vp := get_viewport()
     vp.scaling_3d_scale = 0.76 if is_mobile and not on else 1.0
     vp.msaa_3d = Viewport.MSAA_DISABLED
@@ -457,7 +471,7 @@ func setup_interface() -> void:
     ribbon.add_theme_constant_override("v_separation",4)
     angle_button = Button.new()
     angle_button.text = "Kamera"
-    angle_button.pressed.connect(func(): set_angle((angle+1)%3))
+    angle_button.pressed.connect(func(): set_angle((angle+1)%4))
     light_button = Button.new()
     light_button.text = "Güneş: açık"
     light_button.pressed.connect(toggle_sun)
@@ -606,6 +620,7 @@ func _unhandled_input(event: InputEvent) -> void:
         if event.keycode == KEY_1: set_angle(0)
         if event.keycode == KEY_2: set_angle(1)
         if event.keycode == KEY_3: set_angle(2)
+        if event.keycode == KEY_4: set_angle(3)
         if event.keycode == KEY_Q: apply_quality(not high_quality)
         if event.keycode == KEY_R: toggle_reflection()
         if event.keycode == KEY_L: toggle_sun()
@@ -746,6 +761,7 @@ func select_avatar(index: int) -> void:
     var bounds := AABB()
     var first := true
     for mesh: MeshInstance3D in active_skin.find_children("*","MeshInstance3D",true,false):
+        mesh.layers = 2
         var b := (active_skin.global_transform.affine_inverse() * mesh.global_transform) * mesh.get_aabb()
         bounds = b if first else bounds.merge(b)
         first = false

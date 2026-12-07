@@ -28,8 +28,25 @@ window.fetch = async (request, options) => {{
  if (url.origin !== location.origin || (!wasm && !url.pathname.endsWith('/{stem}.pck'))) return fetchAsset(request, options);
  // Reuse the exact same engine build across releases when its bytes match.
  url.pathname = wasm && {str(reuse_engine).lower()} ? url.pathname.replace('/{stem}.wasm', '/v0-2-0.wasm.gz') : url.pathname + '.gz';
- const response = await fetchAsset(url, options);
- if (!response.ok || !response.body) throw new Error('Godot motor dosyası alınamadı (' + response.status + ').');
+ url.search = ''; // Assets are immutable by filename, not by launch query.
+ let cache = null;
+ let response = null;
+ try {{
+   cache = await globalThis.caches?.open('garaj-hikayesi-godot-builds-v1');
+   if (cache) response = await cache.match(url.href);
+ }} catch (_) {{ cache = null; }} // Private mode or storage disabled: use network.
+ if (!response) {{
+   response = await fetchAsset(url.href, options);
+   if (cache && response.ok && response.body) {{
+     cache.put(url.href, response.clone()).then(async () => {{
+       // Keep up to three distinct scene versions; preserve the shared engine.
+       const keys = (await cache.keys()).filter(k => new URL(k.url).pathname.endsWith('.pck.gz'));
+       const older = keys.filter(k => k.url !== url.href);
+       if (keys.length > 3) await Promise.all(older.slice(0,keys.length-3).map(k => cache.delete(k)));
+     }}).catch(() => {{}}); // Full disk must never prevent playing.
+   }}
+ }}
+ if (!response.ok || !response.body) throw new Error('Godot dosyası alınamadı (' + response.status + ').');
  if (!globalThis.DecompressionStream) throw new Error('Güncel Chrome, Firefox veya Safari kullanın.');
  return new Response(response.body.pipeThrough(new DecompressionStream('gzip')), {{headers:{{'Content-Type':wasm ? 'application/wasm' : 'application/octet-stream'}}}});
 }};
