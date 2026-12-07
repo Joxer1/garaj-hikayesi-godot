@@ -122,17 +122,87 @@ var office_hint_timer := 0.0
 var office_screen_mat: StandardMaterial3D
 var office_wall: ORMMaterial3D
 var office_busy_until := 0
+var native_shell: CanvasLayer
+var native_initializing := false
+var scene_prepared := false
 
 func _ready() -> void:
     Engine.max_fps = 0 # The browser refresh cadence remains in charge on Web.
     managed = OS.has_feature("web") and bool(JavaScriptBridge.eval("Boolean(window.garajManaged)"))
+    var cli := OS.get_cmdline_user_args()
+    if not "--capture" in cli and (OS.get_name() == "Windows" and not OS.has_feature("editor") or "--native-shell-test" in cli):
+        var shell_script := load("res://native_menu.gd") as Script
+        if shell_script == null:
+            push_error("Windows menu could not be loaded")
+            return
+        native_shell = shell_script.new() as CanvasLayer
+        get_viewport().disable_3d = true
+        add_child(native_shell)
+        native_shell.start_requested.connect(native_start)
+        native_shell.resume_requested.connect(native_resume)
+        native_shell.menu_requested.connect(native_return_home)
+        native_shell.autosave_requested.connect(native_save_snapshot)
+        native_shell.settings_requested.connect(func(chosen: Dictionary):
+            if scene_prepared: apply_game_settings(chosen)
+        )
+        native_shell.economy_changed.connect(func(data: Dictionary):
+            if scene_prepared: set_owned_cars(data.get("owned",[]))
+        )
+        native_shell.drive_requested.connect(start_drive)
+        var updater_script := load("res://native_updater.gd") as Script
+        if updater_script != null:
+            var updater: Node = updater_script.new()
+            add_child(updater)
+            updater.configure(String(ProjectSettings.get_setting("application/config/version","0.5.9")))
+            updater.status_changed.connect(native_shell.update_status)
+            native_shell.update_requested.connect(updater.check_or_install)
+        return
+    await build_playable_scene()
+
+func native_start(data: Dictionary, reset: bool) -> void:
+    if native_initializing: return
+    if not scene_prepared:
+        native_initializing = true
+        await build_playable_scene()
+        native_initializing = false
+        reset = true
+    if reset:
+        apply_message({"type":"play","state":data,"reset":true})
+    apply_game_settings(native_shell.engine_settings())
+    native_resume()
+    native_shell.finish_transition()
+
+func native_resume() -> void:
+    if not scene_prepared: return
+    get_viewport().disable_3d = false
+    apply_message({"type":"resume"})
+    clear_look_input(true)
+    if DisplayServer.get_name() != "headless":
+        Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func native_save_snapshot() -> void:
+    if scene_prepared and player_started:
+        native_shell.save_snapshot(save_state())
+
+func native_return_home() -> void:
+    if not scene_prepared: return
+    native_save_snapshot()
+    apply_message({"type":"pause"})
+    play_controls.hide()
+    get_viewport().disable_3d = true
+    native_shell.open_home()
+
+func build_playable_scene() -> void:
+    var split_load := managed or is_instance_valid(native_shell)
     if managed:
+        RenderingServer.render_loop_enabled = false
+    if split_load:
         RenderingServer.render_loop_enabled = false
         await get_tree().process_frame
     build_lighting()
-    if managed: await get_tree().process_frame
+    if split_load: await get_tree().process_frame
     await build_room()
-    if managed: await get_tree().process_frame
+    if split_load: await get_tree().process_frame
     setup_walkway()
     setup_camera()
     if ResourceLoader.exists("res://motion_camera.gd"):
@@ -143,15 +213,16 @@ func _ready() -> void:
     is_mobile = get_viewport().get_visible_rect().size.aspect() < 0.95
     if OS.has_feature("web"):
         is_mobile = bool(JavaScriptBridge.eval("matchMedia('(pointer: coarse)').matches"))
-    if managed: await get_tree().process_frame
+    if split_load: await get_tree().process_frame
     setup_interface()
     apply_quality(not is_mobile)
     bootstrapping = false
+    scene_prepared = true
     if managed:
         setup_front_camera()
         show_front()
         link("ready")
-    elif not "--capture" in OS.get_cmdline_user_args():
+    elif not is_instance_valid(native_shell) and not "--capture" in OS.get_cmdline_user_args():
         start_character_picker()
     if "--capture" in OS.get_cmdline_user_args():
         await get_tree().create_timer(1.7).timeout
@@ -222,7 +293,7 @@ func build_lighting() -> void:
     hdr.background_mode = Environment.BG_SKY
     gallery_sky = ShaderMaterial.new()
     gallery_sky.shader = preload("res://gallery_golden_sky.gdshader")
-    gallery_sky.set_shader_parameter("panorama",preload("res://assets/sunset.hdr"))
+    gallery_sky.set_shader_parameter("panorama",preload("res://assets/GalleryKloppenheim06.hdr"))
     var sky := Sky.new()
     sky.sky_material = gallery_sky
     sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
@@ -344,7 +415,7 @@ func build_room() -> void:
             box("Armatür çelik askısı",Vector3(x,3.529,z),Vector3(1.38,.085,.13),steel,false)
             prop("res://assets/CeilingFixture.glb",Vector3(x,3.437,z),.053,0.0,"_d")
 
-    if managed: await get_tree().process_frame
+    if managed or is_instance_valid(native_shell): await get_tree().process_frame
     # Backwall right of opening, and side wall. Split lower wear is masked in the texture.
     finish_panel("Arka açık sıva",Vector3(1.62,2.40,-5.55),Vector3(8.84,2.97,0.24),wall)
     finish_panel("Arka gri alt duvar",Vector3(1.62,0.425,-5.55),Vector3(8.84,0.85,0.24),worn)
@@ -393,7 +464,7 @@ func build_room() -> void:
         box("Kapı cam dikme",Vector3(x,2.922,-5.52),Vector3(0.068,0.54,0.13),dark)
     glass_pane(Vector3(-4.37,2.922,-5.535),Vector2(3.05,.52),0.0,glass)
     box("Giriş eşik",Vector3(-4.37,0.008,-5.50),Vector3(3.05,0.018,0.30),dark,false)
-    if managed: await get_tree().process_frame
+    if managed or is_instance_valid(native_shell): await get_tree().process_frame
     # Furnishings use scanned PBR materials; the textile is one surface.
     var rug := simple(Color.WHITE,0.96)
     rug.albedo_texture = preload("res://assets/ShowroomRug.jpg")
@@ -412,7 +483,7 @@ func build_room() -> void:
 
     prop("res://assets/WorkDesk.glb",Vector3(.77,.004,-4.08),.91,0.0)
     setup_office_props()
-    if managed: await get_tree().process_frame
+    if managed or is_instance_valid(native_shell): await get_tree().process_frame
     prop("res://assets/FileCabinet.glb",Vector3(2.64,.006,-5.08),1.74,0.0)
     var ivory := simple(Color("#b8a788"),0.53)
     # Ready-made photogrammetry/PBR pieces, kept at real-world scale.
@@ -430,7 +501,7 @@ func build_room() -> void:
     planter.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
     add_child(planter)
     prop("res://assets/Calathea.glb",Vector3(4.78,.34,-4.73),.93,33.0,"_b")
-    if managed: await get_tree().process_frame
+    if managed or is_instance_valid(native_shell): await get_tree().process_frame
     prop("res://assets/ToolChest.glb",Vector3(-1.75,0.01,-4.98),0.78,8.0)
     prop("res://assets/WallClock.glb",Vector3(4.20,2.24,-5.36),0.44,0.0)
     var ledger := simple(Color("#524039"),0.82)
@@ -732,7 +803,7 @@ func set_angle(index: int) -> void:
 func set_lighting_period(daylight: bool) -> void:
     warm = daylight
     # A low sun reaches through the west glazing instead of washing out the ceiling.
-    sun.rotation_degrees = Vector3(-23,-108,0) if warm else Vector3(-13,-78,0)
+    sun.rotation_degrees = Vector3(-19,-108,0) if warm else Vector3(-9,-78,0)
     sun.light_color = Color("#ffd29e") if warm else Color("#f4ac79")
     sun.light_energy = (.12 + (.92 if warm else .60)*outdoor_sun_level) if outdoor_sun_level > 0.0 else 0.0
     sun.visible = outdoor_sun_level > 0.0
@@ -742,7 +813,9 @@ func set_lighting_period(daylight: bool) -> void:
     if gallery_sky != null and not sky_light_key.is_equal_approx(key):
         sky_light_key = key
         gallery_sky.set_shader_parameter("daytime",warm)
-        gallery_sky.set_shader_parameter("sun_direction",sun.transform.basis.z.normalized())
+        var direction := sun.transform.basis.z.normalized()
+        var sun_uv := Vector2(fposmod(atan2(direction.x,-direction.z),TAU)/TAU,acos(clampf(direction.y,-1.0,1.0))/PI)
+        gallery_sky.set_shader_parameter("sun_uv",sun_uv)
         gallery_sky.set_shader_parameter("sun_strength",outdoor_sun_level)
     if is_instance_valid(light_button):
         light_button.text = "Işık: sabah" if warm else "Işık: akşam"
@@ -787,6 +860,9 @@ func apply_quality(on: bool) -> void:
 func configure_shadow_budget() -> void:
     using_shadows = shadow_quality != "off" and outdoor_sun_level > 0.0
     var high := shadow_quality == "high"
+    var sky_cache_size := Sky.RADIANCE_SIZE_64 if shadow_quality in ["off","low"] else Sky.RADIANCE_SIZE_128
+    if hdr.sky.radiance_size != sky_cache_size:
+        hdr.sky.radiance_size = sky_cache_size
     sun.shadow_enabled = using_shadows
     sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if high else DirectionalLight3D.SHADOW_ORTHOGONAL
     sun.directional_shadow_split_1 = .36
@@ -853,7 +929,7 @@ func setup_interface() -> void:
         button.add_theme_font_size_override("font_size",12)
         button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
         ribbon.add_child(button)
-        if managed: button.visible = is_mobile and button == inspect_button
+        if managed or is_instance_valid(native_shell): button.visible = is_mobile and button == inspect_button
     compact = Label.new()
     compact.add_theme_font_size_override("font_size",13)
     compact.add_theme_color_override("font_color",Color("#f5ddac"))
@@ -1060,6 +1136,10 @@ func _unhandled_input(event: InputEvent) -> void:
     elif event is InputEventKey and event.pressed and not event.echo:
         var key: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
         if key == int(keys.menu):
+            if is_instance_valid(native_shell):
+                native_return_home()
+                get_viewport().set_input_as_handled()
+                return
             if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
                 clear_look_input()
                 Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -1067,18 +1147,19 @@ func _unhandled_input(event: InputEvent) -> void:
                 link("state",{"state":save_state()})
                 link("return")
             return
-        if key == int(keys.interact) and managed: inspect_nearest()
-        if key == int(keys.drive) and managed: request_drive()
-        if key == int(keys.inventory) and managed: link("inventory")
-        if key == KEY_F5 and managed: link("state",{"state":save_state()}); link("save")
-        if not managed and key == KEY_1: set_angle(0)
-        if not managed and key == KEY_2: set_angle(1)
-        if not managed and key == KEY_3: set_angle(2)
-        if not managed and key == KEY_4: set_angle(3)
-        if not managed and key == KEY_5: set_angle(4)
-        if event.keycode == KEY_Q: apply_quality(not high_quality)
-        if event.keycode == KEY_R: toggle_reflection()
-        if event.keycode == KEY_L: toggle_sun()
+        var uses_shell := managed or is_instance_valid(native_shell)
+        if key == int(keys.interact) and uses_shell: inspect_nearest()
+        if key == int(keys.drive) and uses_shell: request_drive()
+        if key == int(keys.inventory) and uses_shell: link("inventory")
+        if key == KEY_F5 and uses_shell: link("state",{"state":save_state()}); link("save")
+        if not uses_shell and key == KEY_1: set_angle(0)
+        if not uses_shell and key == KEY_2: set_angle(1)
+        if not uses_shell and key == KEY_3: set_angle(2)
+        if not uses_shell and key == KEY_4: set_angle(3)
+        if not uses_shell and key == KEY_5: set_angle(4)
+        if not uses_shell and event.keycode == KEY_Q: apply_quality(not high_quality)
+        if not uses_shell and event.keycode == KEY_R: toggle_reflection()
+        if not uses_shell and event.keycode == KEY_L: toggle_sun()
         if event.keycode == KEY_V: toggle_perspective()
 
 func turn_camera(delta: Vector2) -> void:
@@ -1218,7 +1299,7 @@ func open_character_picker() -> void:
     drag_id = -1
     touch_move = Vector2.ZERO
     play_controls.hide()
-    character_ui.visible = not managed
+    character_ui.visible = not managed and not is_instance_valid(native_shell)
     preview_light.show()
     preview_view.make_current()
     select_avatar(selected_avatar)
@@ -1407,6 +1488,15 @@ func link(type: String, payload: Dictionary = {}) -> void:
     if managed:
         payload["type"] = type
         JavaScriptBridge.eval("window.garajSend("+JSON.stringify(payload)+")")
+    elif is_instance_valid(native_shell) and scene_prepared:
+        match type:
+            "inspect","inventory","office-request":
+                apply_message({"type":"pause"})
+                play_controls.hide()
+                get_viewport().disable_3d = true
+                native_shell.open_inventory(String(payload.get("car_id","")))
+            "drive-request": start_drive(String(payload.get("car_id","")))
+            "save": native_save_snapshot()
 
 func poll_link() -> void:
     var raw: Variant = JavaScriptBridge.eval("window.garajDrain()")
