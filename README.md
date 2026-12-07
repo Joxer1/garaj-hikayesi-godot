@@ -41,3 +41,8 @@ Masaüstünde sahneye bir kez tıkla, basılı tutmadan fareyle etrafa bak. Esca
 ## 0.3.2 · İç mekân
 Motorun 60 FPS tavanı kaldırıldı; tarayıcı ve ekran yenilemesi sınır olabilir. Bakış aşağı 87°, yukarı 72°. Duvar tabelası kaldırıldı.
 - [Television 02](https://polyhaven.com/a/television_02), [Metal Office Desk](https://polyhaven.com/a/metal_office_desk), [Drawer Cabinet](https://polyhaven.com/a/drawer_cabinet), [Fabric Pattern 07](https://polyhaven.com/a/fabric_pattern_07): Poly Haven CC0. Web için küçültülmüş PBR kaynaklar. Halı tek PBR yüzey, iki özgün teknik baskı 640×896.
+
+## 0.4.0 · Dört seçilebilir karakter
+Deniz, Emir, Selin ve Aras. İlk ekranda sürükleyerek modeli döndür; karakteri onaylayınca galeriye girersin. **Karakter** ile sonradan değiştir ve **Görüş / V** ile üçüncü şahsa geç. Seçim cihazda hatırlanır. İskelet, bekleme ve yürüme animasyonları yereldir; bu görsel demoda çok oyunculu sistem yoktur.
+- [MakeHuman / MPFB CC0 çekirdek varlıklar](https://www.makehumancommunity.org/about/license.html) ve [MakeHuman system assets](https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html) (CC0) kullanıldı. Blender kaynak eklentisinin kodu veya Renderpeople varlıkları bu depoya dahil değildir.
+- Ekranda bir anda yalnızca seçili model bulunur; renk dokuları en fazla 1024 px, saydam detaylar 768 px veya altında.

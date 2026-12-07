@@ -29,6 +29,26 @@ var touch_move := Vector2.ZERO
 var touch_hint: Label
 var lights: Array[SpotLight3D] = []
 
+const AVATAR_NAMES = ["Deniz", "Emir", "Selin", "Aras"]
+const AVATAR_HEIGHTS = [1.67, 1.78, 1.64, 1.76]
+const AVATAR_COPY = ["Kısa saç · Günlük kıyafet", "İş tulumu · Atölye", "At kuyruğu · Günlük kıyafet", "Kıvırcık saç · Günlük kıyafet"]
+const PLAYER_PREFS = "user://avatar.cfg"
+var selected_avatar := 0
+var choosing := false
+var third_person := false
+var character_ui: Control
+var play_controls: Control
+var char_info: Label
+var char_name: Label
+var char_buttons: Array[Button] = []
+var preview_pivot: Node3D
+var preview_view: Camera3D
+var preview_light: OmniLight3D
+var active_skin: Node3D
+var active_anim: AnimationPlayer
+var active_clip := StringName()
+var preview_drag := -1
+
 func _ready() -> void:
     Engine.max_fps = 0 # The browser refresh cadence remains in charge on Web.
     build_lighting()
@@ -42,6 +62,8 @@ func _ready() -> void:
     if is_mobile:
         toggle_reflection()
     apply_quality(not is_mobile)
+    if not "--capture" in OS.get_cmdline_user_args():
+        start_character_picker()
     if "--capture" in OS.get_cmdline_user_args():
         await get_tree().create_timer(1.7).timeout
         var img := get_viewport().get_texture().get_image()
@@ -372,9 +394,10 @@ func adjust_camera_fov() -> void:
         view.fov = lerpf(92.0,62.0,clampf((area.x/area.y-0.45)/0.85,0.0,1.0))
 
 func set_angle(index: int) -> void:
+    view.position = Vector3(0,1.58,0)
     angle = index
     if index == 0:
-        player.position = Vector3(-0.40,.02,5.03)
+        player.position = Vector3(-0.40,.02,3.78)
         view.look_at(Vector3(-1.45,1.43,-4.10))
     elif index == 1:
         player.position = Vector3(-2.87,.02,1.77)
@@ -417,17 +440,21 @@ func setup_interface() -> void:
     var root := Control.new()
     plane.add_child(root)
     root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    play_controls = root
     root.mouse_filter = Control.MOUSE_FILTER_IGNORE
     var theme_override := Theme.new()
     theme_override.default_font_size = 17
     root.theme = theme_override
-    var ribbon := HBoxContainer.new()
+    var ribbon := GridContainer.new()
+    ribbon.columns = 4 if get_viewport().get_visible_rect().size.x < 460 else 7
+    get_viewport().size_changed.connect(func(): ribbon.columns = 4 if get_viewport().get_visible_rect().size.x < 460 else 7)
     root.add_child(ribbon)
     ribbon.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
     ribbon.grow_horizontal = Control.GROW_DIRECTION_BOTH
     ribbon.grow_vertical = Control.GROW_DIRECTION_BEGIN
     ribbon.position.y -= 15
-    ribbon.add_theme_constant_override("separation",4)
+    ribbon.add_theme_constant_override("h_separation",4)
+    ribbon.add_theme_constant_override("v_separation",4)
     angle_button = Button.new()
     angle_button.text = "Kamera"
     angle_button.pressed.connect(func(): set_angle((angle+1)%3))
@@ -440,14 +467,20 @@ func setup_interface() -> void:
     quality_button = Button.new()
     quality_button.text = "Kalite: üst"
     quality_button.pressed.connect(func(): apply_quality(not high_quality))
-    var buttons: Array[Button] = [angle_button, light_button, reflect_button, quality_button]
+    var pick := Button.new()
+    pick.text = "Karakter"
+    pick.pressed.connect(open_character_picker)
+    var perspective := Button.new()
+    perspective.text = "Görüş"
+    perspective.pressed.connect(toggle_perspective)
+    var buttons: Array[Button] = [angle_button, light_button, reflect_button, quality_button, pick, perspective]
     if OS.has_feature("web"):
         var versions := Button.new()
         versions.text = "Sürümler"
         versions.pressed.connect(func(): JavaScriptBridge.eval("location.assign('surumler.html')"))
         buttons.append(versions)
     for button: Button in buttons:
-        button.custom_minimum_size = Vector2(55,44)
+        button.custom_minimum_size = Vector2(43,44)
         button.add_theme_font_size_override("font_size",12)
         button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
         ribbon.add_child(button)
@@ -467,6 +500,8 @@ func setup_interface() -> void:
         touch_hint.add_theme_color_override("font_color",Color(1.0,.91,.73,.60))
 
 func _process(_delta: float) -> void:
+    if choosing:
+        return
     if is_mobile:
         compact.text = "Sol taraf: yürü  ·  Sağ taraf: bak"
     elif Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -510,6 +545,8 @@ func setup_walkway() -> void:
     solid(Vector3(10.26,1.25,-5.18),Vector3(8.42,2.5,.16))
 
 func _physics_process(delta: float) -> void:
+    if choosing:
+        return
     var axis := touch_move
     axis.x += float(Input.is_physical_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
     axis.y += float(Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) - float(Input.is_physical_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))
@@ -520,6 +557,7 @@ func _physics_process(delta: float) -> void:
     player.velocity.z = move_toward(player.velocity.z,direction.z * speed,delta * 18.0)
     player.velocity.y = -0.5 if player.is_on_floor() else maxf(-6.0,player.velocity.y - 9.8 * delta)
     player.move_and_slide()
+    update_perspective(delta)
 
 func _notification(what: int) -> void:
     if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
@@ -531,6 +569,9 @@ func _notification(what: int) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
     if not is_instance_valid(view):
+        return
+    if choosing:
+        picker_input(event)
         return
     if event is InputEventScreenTouch:
         if event.pressed:
@@ -568,8 +609,224 @@ func _unhandled_input(event: InputEvent) -> void:
         if event.keycode == KEY_Q: apply_quality(not high_quality)
         if event.keycode == KEY_R: toggle_reflection()
         if event.keycode == KEY_L: toggle_sun()
+        if event.keycode == KEY_V: toggle_perspective()
 
 func turn_camera(delta: Vector2) -> void:
     yaw -= delta.x * 0.0028
     pitch = clampf(pitch - delta.y * 0.0028,deg_to_rad(-87.0),deg_to_rad(72.0))
-    view.rotation = Vector3(pitch,yaw,0)
+    if not third_person:
+        view.rotation = Vector3(pitch,yaw,0)
+
+func setup_character_ui() -> void:
+    var layer := CanvasLayer.new()
+    layer.layer = 2
+    add_child(layer)
+    character_ui = Control.new()
+    layer.add_child(character_ui)
+    character_ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    character_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    var backdrop := Panel.new()
+    character_ui.add_child(backdrop)
+    backdrop.position = Vector2(16,16)
+    backdrop.size = Vector2(278,111)
+    backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    var bg := StyleBoxFlat.new()
+    bg.bg_color = Color(0.066,.059,.047,.90)
+    bg.border_color = Color("#aa8a5a")
+    bg.set_border_width_all(1)
+    bg.set_corner_radius_all(9)
+    backdrop.add_theme_stylebox_override("panel",bg)
+    var heading := Label.new()
+    heading.text = "KARAKTER SEÇ  /  4  AVATAR"
+    heading.add_theme_font_size_override("font_size",12)
+    heading.add_theme_color_override("font_color",Color("#e8b870"))
+    heading.position = Vector2(14,9)
+    backdrop.add_child(heading)
+    char_name = Label.new()
+    char_name.position = Vector2(14,28)
+    char_name.add_theme_font_size_override("font_size",30)
+    backdrop.add_child(char_name)
+    char_info = Label.new()
+    char_info.position = Vector2(14,76)
+    char_info.add_theme_font_size_override("font_size",13)
+    backdrop.add_child(char_info)
+
+    var footer := VBoxContainer.new()
+    character_ui.add_child(footer)
+    footer.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+    footer.grow_horizontal = Control.GROW_DIRECTION_BOTH
+    footer.grow_vertical = Control.GROW_DIRECTION_BEGIN
+    footer.position.y -= 14
+    footer.add_theme_constant_override("separation",7)
+    var line := HBoxContainer.new()
+    line.add_theme_constant_override("separation",5)
+    footer.add_child(line)
+    var group := ButtonGroup.new()
+    for i in range(AVATAR_NAMES.size()):
+        var button := Button.new()
+        button.text = AVATAR_NAMES[i]
+        button.custom_minimum_size = Vector2(65,43)
+        button.toggle_mode = true
+        button.button_group = group
+        button.pressed.connect(select_avatar.bind(i))
+        line.add_child(button)
+        char_buttons.append(button)
+    var enter := Button.new()
+    enter.text = "Galeriye gir"
+    enter.custom_minimum_size = Vector2(0,47)
+    enter.add_theme_font_size_override("font_size",17)
+    var fill_style := StyleBoxFlat.new()
+    fill_style.bg_color = Color("#eac080")
+    fill_style.set_corner_radius_all(6)
+    enter.add_theme_stylebox_override("normal",fill_style)
+    var hover := fill_style.duplicate() as StyleBoxFlat
+    hover.bg_color = Color("#fed49b")
+    enter.add_theme_stylebox_override("hover",hover)
+    for state in ["font_color","font_hover_color","font_pressed_color","font_focus_color"]:
+        enter.add_theme_color_override(state,Color("#211811"))
+    enter.pressed.connect(finish_character_picker)
+    footer.add_child(enter)
+    var guide := Label.new()
+    guide.text = "Çevirmek için sürükle"
+    guide.add_theme_font_size_override("font_size",12)
+    guide.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    footer.add_child(guide)
+
+func start_character_picker() -> void:
+    var config := ConfigFile.new()
+    if config.load(PLAYER_PREFS) == OK:
+        selected_avatar = clampi(int(config.get_value("player","avatar",0)),0,AVATAR_NAMES.size()-1)
+    setup_character_ui()
+    preview_pivot = Node3D.new()
+    preview_pivot.position = Vector3(.15,.008,1.24)
+    add_child(preview_pivot)
+    preview_view = Camera3D.new()
+    preview_view.fov = 39.0
+    preview_view.far = 40.0
+    add_child(preview_view)
+    preview_view.position = Vector3(.15,1.04,5.12)
+    preview_view.look_at(Vector3(.15,.77,1.24))
+    preview_light = OmniLight3D.new()
+    preview_light.light_color = Color("#fff3e7")
+    preview_light.light_energy = .90
+    preview_light.omni_range = 5.5
+    preview_light.position = Vector3(.64,2.24,3.45)
+    add_child(preview_light)
+    open_character_picker()
+
+func open_character_picker() -> void:
+    if choosing or not is_instance_valid(character_ui):
+        return
+    choosing = true
+    Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+    preview_drag = -1
+    move_touch = -1
+    drag_id = -1
+    touch_move = Vector2.ZERO
+    play_controls.hide()
+    character_ui.show()
+    preview_light.show()
+    preview_view.make_current()
+    select_avatar(selected_avatar)
+
+func select_avatar(index: int) -> void:
+    selected_avatar = posmod(index, AVATAR_NAMES.size())
+    char_name.text = AVATAR_NAMES[selected_avatar]
+    char_info.text = AVATAR_COPY[selected_avatar]
+    char_buttons[selected_avatar].set_pressed_no_signal(true)
+    if is_instance_valid(active_skin):
+        active_skin.free()
+    var avatar_path: String = ASSET + String(AVATAR_NAMES[selected_avatar]) + ".glb"
+    var model := load(avatar_path) as PackedScene
+    if model == null:
+        char_info.text = "Model yüklenemedi."
+        return
+    active_skin = model.instantiate() as Node3D
+    preview_pivot.add_child(active_skin)
+    var bounds := AABB()
+    var first := true
+    for mesh: MeshInstance3D in active_skin.find_children("*","MeshInstance3D",true,false):
+        var b := (active_skin.global_transform.affine_inverse() * mesh.global_transform) * mesh.get_aabb()
+        bounds = b if first else bounds.merge(b)
+        first = false
+    if bounds.size.y > .05:
+        var f := float(AVATAR_HEIGHTS[selected_avatar]) / bounds.size.y
+        active_skin.scale = Vector3.ONE*f
+        active_skin.position.y = -bounds.position.y*f
+    preview_pivot.rotation.y = -.12
+    active_anim = null
+    var players := active_skin.find_children("*","AnimationPlayer",true,false)
+    if not players.is_empty():
+        active_anim = players[0] as AnimationPlayer
+    active_clip = StringName()
+    play_avatar_clip(&"Idle")
+
+func play_avatar_clip(clip: StringName) -> void:
+    if not is_instance_valid(active_anim) or clip == active_clip or not active_anim.has_animation(clip):
+        return
+    active_clip = clip
+    active_anim.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
+    active_anim.play(clip,.16)
+
+func finish_character_picker() -> void:
+    if not choosing or not is_instance_valid(active_skin):
+        return
+    choosing = false
+    character_ui.hide()
+    preview_light.hide()
+    active_skin.reparent(player,false)
+    active_skin.rotation.y = yaw + PI
+    active_skin.visible = third_person
+    play_controls.show()
+    view.make_current()
+    var config := ConfigFile.new()
+    config.set_value("player","avatar",selected_avatar)
+    config.save(PLAYER_PREFS)
+    update_perspective(0.0)
+
+func toggle_perspective() -> void:
+    if choosing or not is_instance_valid(active_skin):
+        return
+    third_person = not third_person
+    active_skin.visible = third_person
+    update_perspective(0.0)
+
+func update_perspective(delta: float) -> void:
+    if not third_person:
+        view.position = Vector3(0,1.58,0)
+        view.rotation = Vector3(pitch,yaw,0)
+        return
+    var orbit := Vector3(.40,0.0,2.55).rotated(Vector3.UP,yaw)
+    orbit.y = .50 - sin(pitch)*1.24
+    var anchor := player.position + Vector3(0,1.43,0)
+    var query := PhysicsRayQueryParameters3D.create(anchor,anchor+orbit,1,[player.get_rid()])
+    var hit := get_world_3d().direct_space_state.intersect_ray(query)
+    var camera_pos := anchor + orbit
+    if not hit.is_empty():
+        camera_pos = hit.position - orbit.normalized()*.16
+    view.global_position = camera_pos
+    view.look_at(anchor + Vector3(0,sin(pitch)*.39,0))
+    if is_instance_valid(active_skin):
+        active_skin.visible = camera_pos.distance_to(anchor) >= 1.02
+        active_skin.rotation.y = lerp_angle(active_skin.rotation.y,yaw+PI,minf(delta*13.0,1.0)) if delta > 0.0 else yaw+PI
+        play_avatar_clip(&"Walk" if Vector2(player.velocity.x,player.velocity.z).length() > .28 else &"Idle")
+
+func picker_input(event: InputEvent) -> void:
+    if event is InputEventScreenTouch:
+        if event.pressed and preview_drag < 0:
+            preview_drag = event.index
+        elif not event.pressed and preview_drag == event.index:
+            preview_drag = -1
+    elif event is InputEventScreenDrag and event.index == preview_drag:
+        preview_pivot.rotate_y(event.relative.x*.008)
+    elif event is InputEventMouseMotion and not is_mobile and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+        preview_pivot.rotate_y(event.relative.x*.008)
+    elif event is InputEventKey and event.pressed and not event.echo:
+        match event.keycode:
+            KEY_LEFT: select_avatar(selected_avatar-1)
+            KEY_RIGHT: select_avatar(selected_avatar+1)
+            KEY_1: select_avatar(0)
+            KEY_2: select_avatar(1)
+            KEY_3: select_avatar(2)
+            KEY_4: select_avatar(3)
+            KEY_ENTER, KEY_KP_ENTER: finish_character_picker()

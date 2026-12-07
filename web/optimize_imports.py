@@ -7,7 +7,8 @@ root = Path(__file__).resolve().parents[1]
 assets = root / 'assets'
 for p in assets.glob('*.import'):
     if not p.name.endswith(('.jpg.import', 'ORM.png.import')):
-        continue
+        if not p.name.startswith(("Deniz_", "Emir_", "Selin_", "Aras_")) or not p.name.endswith(".png.import"):
+            continue
     text = p.read_text()
     if 'importer="texture"' not in text:
         continue
