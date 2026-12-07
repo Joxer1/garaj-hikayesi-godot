@@ -99,6 +99,8 @@ if menu_available:
  (dst/(stem+"-menu.html")).write_text(menu)
  for f in ("menu.css","menu.js","game-bridge.js","settings.js","saves.js","rooms.js","audio.js","online-config.js","office.js","office.css","office-showroom.webp"):
   if (web/f).exists(): shutil.copyfile(web/f,dst/f)
+ for asset in web.iterdir():
+  if asset.is_file() and (asset.name.startswith("avatar-") or asset.name.startswith("ui-") or asset.name in ("menu-showroom.webp","UI-FONT-LICENSE.txt")): shutil.copyfile(asset,dst/asset.name)
  if (web/"audio").exists():
   shutil.copytree(web/"audio",dst/"audio", ignore=shutil.ignore_patterns("*.import"))
 else:

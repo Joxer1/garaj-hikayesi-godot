@@ -1073,9 +1073,19 @@ func start_character_picker() -> void:
     open_character_picker()
 
 func set_display_cars_visible(value: bool) -> void:
-    for car: Node3D in car_bodies.values():
-        if is_instance_valid(car):
-            car.visible = value
+    for id: String in car_bodies:
+        var car: CharacterBody3D = car_bodies[id]
+        if not is_instance_valid(car): continue
+        var enabled: bool = value and id in owned_cars
+        car.visible = enabled
+        car.collision_layer = 1 if enabled else 0
+        car.collision_mask = 1 if enabled else 0
+
+func set_owned_cars(next: Array) -> void:
+    if not current_driver_car.is_empty() and not current_driver_car in next:
+        end_drive()
+    owned_cars = next
+    set_display_cars_visible(player_started and not choosing and not menu_mode)
 
 func open_character_picker() -> void:
     if choosing or not is_instance_valid(character_ui):
@@ -1232,6 +1242,7 @@ func setup_display_cars() -> void:
         c.add_child(collider)
         c.rotation_degrees.y = CAR_YAW[i]
         car_bodies[CAR_IDS[i]] = c
+    set_display_cars_visible(false)
 
 func setup_front_camera() -> void:
     front_camera = Camera3D.new()
@@ -1247,7 +1258,7 @@ func show_front() -> void:
     Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
     touch_move = Vector2.ZERO
     choosing = false
-    set_display_cars_visible(true)
+    set_display_cars_visible(false)
     if is_instance_valid(character_ui): character_ui.hide()
     if is_instance_valid(preview_light): preview_light.hide()
     if is_instance_valid(active_skin): active_skin.hide()
@@ -1308,9 +1319,9 @@ func apply_message(m: Dictionary) -> void:
                         car_bodies[id].position = Vector3(float(v.get("x",fallback.x)),0,float(v.get("z",fallback.z)))
                         car_bodies[id].rotation.y = float(v.get("yaw",deg_to_rad(CAR_YAW[i])))
             play_time = maxf(0,float(source.get("play_seconds",0)))
-            owned_cars = source.get("owned",[])
             game_pause = false
             player_started = true
+            set_owned_cars(source.get("owned",[]))
         "office-focus": focus_office()
         "office-leave": leave_office()
         "office-suspend-render":
@@ -1326,7 +1337,7 @@ func apply_message(m: Dictionary) -> void:
                 menu_mode = false
                 play_controls.show()
                 view.make_current()
-        "economy": owned_cars = m.get("economy",{}).get("owned",[])
+        "economy": set_owned_cars(m.get("economy",{}).get("owned",[]))
         "drive-granted": start_drive(String(m.get("car_id","")))
         "room": sync_room(m.get("room",null),String(m.get("user_id","")))
         "peer": read_peer(m.get("pose",{}))
@@ -1376,6 +1387,7 @@ func nearest_car() -> String:
     var found := ""
     for k: String in car_bodies:
         var c: Node3D = car_bodies[k]
+        if not c.visible: continue
         var distance := c.position.distance_to(player.position)
         if distance < best:
             best = distance
@@ -1396,7 +1408,7 @@ func request_drive() -> void:
     if not id.is_empty(): link("drive-request",{"car_id":id})
 
 func start_drive(id: String) -> void:
-    if not car_bodies.has(id) or not current_driver_car.is_empty(): return
+    if not car_bodies.has(id) or not car_bodies[id].visible or not current_driver_car.is_empty(): return
     current_driver_car = id
     car_speed = 0
     if is_instance_valid(active_skin): active_skin.hide()
@@ -1447,6 +1459,7 @@ func save_state() -> Dictionary:
         var c: Node3D = car_bodies[id]
         cars[id] = {"x":c.position.x,"z":c.position.z,"yaw":c.rotation.y}
     out["vehicles"] = cars
+    out["visible_cars"] = car_bodies.values().filter(func(car): return car.visible).size()
     return out
 
 func sync_room(room: Variant, uid: String) -> void:
@@ -1460,7 +1473,7 @@ func sync_room(room: Variant, uid: String) -> void:
         set_office_user("")
         return
     set_office_user(String(room.get("office_user_id","")))
-    owned_cars = room.get("state",{}).get("cars",[])
+    set_owned_cars(room.get("state",{}).get("cars",[]))
     var allowed := {}
     for m in room.get("members",[]):
         if m.get("connected",true): allowed[String(m.get("id",""))] = true

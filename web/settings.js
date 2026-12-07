@@ -70,7 +70,12 @@ export function renderSettings(container,ctx={}) {
   const panel=node('section','settings-screen panel');
   const nav=node('nav','settings-tabs'); nav.setAttribute('aria-label','Ayar kategorileri');
   const body=node('div','settings-rows');
-  const content=node('div','settings-layout');content.append(nav,body);
+  const content=node('div','settings-layout');
+  const art=node('aside','settings-art');art.setAttribute('aria-hidden','true');
+  art.append(node('div','settings-art-image'),node('small','settings-art-caption','GALERİ / GÖRÜNTÜ PROFİLİ'));
+  content.append(nav,body,art);
+  const headings={'Görüntü':'Görüntü Ayarları','Oynanış':'Oynanış Ayarları','Ses':'Ses Ayarları','Kontroller':'Kontrol Ayarları','Çok Oyunculu':'Çok Oyunculu Ayarları','Dil':'Dil Ayarları'};
+  const tabs={'Görüntü':'display','Oynanış':'controller','Ses':'speaker','Kontroller':'keyboard','Çok Oyunculu':'users','Dil':'language'};
   const status=node('div','settings-status');status.setAttribute('role','status');
   const footer=node('div','settings-actions panel-actions');
   const supported = ctx.supportedSettings;
@@ -84,9 +89,15 @@ export function renderSettings(container,ctx={}) {
   };
   function draw() {
     cancelKeys();
-    nav.replaceChildren();body.replaceChildren(node('h3','settings-heading',category));
+    nav.replaceChildren();body.replaceChildren(node('h3','settings-heading',headings[category]));
+    content.dataset.tab=tabs[category];
+    art.hidden=category!=='Görüntü';
     for(const key of Object.keys(categories)) {
       const tab=button(key,()=>{category=key;draw();body.animate?.([{opacity:.3,transform:'translateY(4px)'},{opacity:1,transform:'translateY(0)'}],{duration:145,easing:'ease-out'});},'button settings-tab'+(key===category?' active':''));
+      const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      svg.setAttribute('class','icon');svg.setAttribute('aria-hidden','true');
+      const use=document.createElementNS('http://www.w3.org/2000/svg','use');
+      use.setAttribute('href','#i-'+tabs[key]);svg.append(use);tab.prepend(svg);
       tab.setAttribute('aria-current',key===category?'true':'false');nav.append(tab);
     }
     for(const [key,label,type,note,kind] of categories[category]) {
@@ -121,12 +132,13 @@ export function renderSettings(container,ctx={}) {
           window.addEventListener('keydown',capture,true);
           cancelKeys=()=>{window.removeEventListener('keydown',capture,true);control.textContent=friendly(read(draft,key));cancelKeys=()=>{};};
           control.onblur=()=>cancelKeys();
-        });
+        },'button settings-key');
       } else if (kind==='range') {
         control=node('input','settings-range');control.type='range';
         [control.min,control.max,control.step]=type;control.value=value;
         const output=node('output','settings-number',value+type[3]);
-        control.oninput=()=>{write(draft,key,+control.value);output.textContent=control.value+type[3];if(key.startsWith('volume.'))ctx.previewAudio?.(draft.volume);};
+        const meter=()=>control.style.setProperty('--meter',100*(Number(control.value)-type[0])/(type[1]-type[0])+'%');
+        meter();control.oninput=()=>{meter();write(draft,key,+control.value);output.textContent=control.value+type[3];if(key.startsWith('volume.'))ctx.previewAudio?.(draft.volume);};
         row.append(desc,output);
       } else {
         control=node('select','settings-select');
@@ -158,9 +170,9 @@ export function renderSettings(container,ctx={}) {
     } catch { status.textContent='Ayarlar uygulanamadı. Tekrar dene.'; }
     finally { busy=false;apply.disabled=false; }
   },'button primary');
-  footer.append(button('Geri',()=>{cancelKeys();ctx.previewAudio?.(getSettings().volume);ctx.back?.();}),button('Varsayılana Döndür',()=>{
+  footer.append(button('Varsayılan',()=>{
     draft=clone(defaults);draw();status.textContent='Varsayılanlar hazır. Kaydetmek için Uygula’ya bas.';
   }),apply);
-  panel.append(node('h2','screen-title','Ayarlar'),content,status,footer);
+  panel.append(content,status,footer);
   container.replaceChildren(panel);draw();
 }

@@ -15,7 +15,47 @@ const catalog=[
  {id:'utility',name:'Trail Utility',price:9600,resale:8200}
 ];
 let state={owned:[],money:25000,sales:0,play_seconds:0,avatar:0}, slot=null, ready=false, playing=false, currentRoom=null, everPlayed=false, avatarRequest=null, guestName='';
-let lastMembers=null, pending=[];
+let lastMembers=null, pending=[], loading=false, launchWatch=0, launchArgs=null;
+const cover=$('#launch-cover');
+const portraits=['deniz','emir','selin','aras'];
+function resetFrame(){
+ clearInterval(launchWatch);
+ ready=false;loading=false;pending=[];frame.hidden=true;
+ if(frame.hasAttribute('src')) frame.removeAttribute('src');
+ document.body.classList.remove('game-ready','starting','launch-error');
+ cover.hidden=true;
+}
+function failLaunch(message){
+ if(!loading)return;
+ resetFrame();setPlaying(false);
+ document.body.classList.add('starting','launch-error');
+ cover.hidden=false; $('#launch-title').textContent='Galeri açılamadı';
+ $('#launch-description').textContent=message;
+ $('#launch-retry').hidden=false;
+}
+function bootFrame(){
+ if(loading||ready)return;
+ loading=true;
+ cover.hidden=false;$('#launch-retry').hidden=true;
+ $('#launch-title').textContent='Galeri açılıyor';
+ $('#launch-description').textContent='3B sahne yükleniyor. İlk açılış biraz sürebilir.';
+ document.body.classList.add('starting');
+ frame.hidden=false;
+ frame.setAttribute('src',frame.dataset.src);
+ const until=performance.now()+90000;
+ launchWatch=setInterval(()=>{
+   if(!loading)return;
+   let message='';
+   try{
+    const notice=frame.contentDocument?.querySelector('#status-notice');
+    if(notice && notice.getClientRects().length)message=notice.textContent.trim();
+   }catch{}
+   if(message&&/WebGL2/i.test(message))failLaunch('Bu tarayıcıda WebGL 2 kullanılamıyor. Güncel Chrome, Edge veya Firefox’ta donanım hızlandırması açıkken yeniden dene.');
+   else if(message&&/failed|error|hata/i.test(message))failLaunch('3B dosyaları yüklenemedi. Bağlantını kontrol edip yeniden dene.');
+   else if(performance.now()>until)failLaunch('3B sahne zamanında yüklenemedi. Yeniden deneyebilirsin.');
+ },650);
+}
+$('#launch-retry').addEventListener('click',()=>{if(launchArgs)enter(launchArgs.initial,launchArgs.reset)});
 let office=null, officeRequest=false, officeWatch=0;
 const showroomOptions=[
  {category:'decor',key:'wall',value:'graphite',title:'Grafit duvarlar',cost:1200},
@@ -34,7 +74,7 @@ function action(label,fn,primary=false){
 }
 function post(type, extra={}){
  const m={channel:'garaj-shell',type,...extra};
- if(!ready){if(pending.length<70)pending.push(m);return}
+ if(!ready){if(loading&&pending.length<70)pending.push(m);return}
  frame.contentWindow?.postMessage(m,location.origin);
 }
 function status(t,error=false){describe.textContent=t;if(error)playCue('error')}
@@ -75,14 +115,17 @@ function promptName(next,always=false) {
 }
 function panel(name,mode='normal'){
  if(mode!=='picker') document.body.classList.remove('picking');
+ view.dataset.screen=mode!=='normal'?mode:(name==='Ayarlar'?'settings':name==='Çok Oyunculu'?'rooms':name==='Kayıt Yükle'?'saves':'default');
+ document.body.classList.add('in-panel');
  rooms?.hide();content.replaceChildren();title.textContent=name;view.hidden=false;main.hidden=true;
  title.focus({preventScroll:true});
 }
 function home(){
  if(office||officeRequest) releaseOffice();
- if(playing && !currentRoom && !avatarRequest) manualSave(false);
- avatarRequest=null;
- post('menu');setPlaying(false);rooms?.hide();view.hidden=true;main.hidden=false;showProfile();
+ if(ready&&playing && !currentRoom && !avatarRequest) manualSave(false);
+ avatarRequest=null;launchArgs=null;
+ resetFrame();setPlaying(false);document.body.classList.remove('in-panel');
+ rooms?.hide();view.hidden=true;main.hidden=false;showProfile();
 }
 function applySettings(s) {
  setAudioVolumes(s.volume);
@@ -108,24 +151,28 @@ function createGame(name='Yeni Galeri') {
  });
 }
 function pickAvatar(initial,confirm){
- post('menu');setPlaying(false);panel('Karakter Seçimi','picker');document.body.classList.add('picking');
+ setPlaying(false);panel('Karakter Seçimi','picker');document.body.classList.add('picking');
  let selected=Math.max(0,Math.min(3,Number(initial?.avatar)||0));
  avatarRequest=confirm;
- const desc=el('p','Galeriye girmeden önce karakterini seç.');
+ const desc=el('p','Galeriye girmeden önce karakterini seç.','picker-description');
  const buttons=el('div',null,'avatar-options');
- const previews=names.map((name,index)=>action(name,()=>choose(index)));
- const prev=action('↶ Döndür',()=>post('rotate',{direction:-1}));
- const next=action('Döndür ↷',()=>post('rotate',{direction:1}));
- const spin=el('div',null,'actions');spin.append(prev,next);
+ const previews=names.map((name,index)=>{
+   const button=action('',()=>choose(index));
+   const img=el('img');img.alt='';img.decoding='async';img.src='avatar-'+portraits[index]+'.webp';
+   const label=el('span',name);button.append(img,label);return button;
+ });
  const start=action('Galeriye gir',()=>{if(!avatarRequest)return;const run=avatarRequest;avatarRequest=null;run(selected)},true);
- function choose(i){selected=i;for(let k=0;k<4;k++)previews[k].setAttribute('aria-pressed',String(k===i));post('preview',{avatar:i});}
- buttons.append(...previews);content.append(desc,buttons,spin,start);choose(selected);
+ function choose(i){selected=i;for(let k=0;k<4;k++)previews[k].setAttribute('aria-pressed',String(k===i));}
+ const footer=el('div',null,'picker-footer');footer.append(start);
+ buttons.append(...previews);content.append(desc,buttons,footer);choose(selected);
 }
 function enter(initial,reset=false){
- state={...initial};everPlayed=true;
+ state={...initial};everPlayed=true;launchArgs={initial,reset};
  view.hidden=true;main.hidden=true;rooms?.hide();setPlaying(true);
+ if(!ready){bootFrame();}
  post('play',{state,reset,multiplayer:Boolean(currentRoom)});
  post('office-decor',{decor:currentRoom?{}:state.office?.decor||{}});
+ if(currentRoom)post('room',{room:currentRoom,user_id:session.value?.id});
  applySettings(settings());
 }
 function resumeSave(s){
@@ -294,7 +341,7 @@ function requestRooms(){
 addEventListener('message',e=>{
  if(e.source!==frame.contentWindow||e.origin!==location.origin||e.data?.channel!=='garaj-game')return;
  const m=e.data;
- if(m.type==='ready'){ready=true;document.body.classList.add('game-ready');for(const q of pending)frame.contentWindow?.postMessage(q,location.origin);pending=[];applySettings(settings());}
+ if(m.type==='ready'&&loading){ready=true;loading=false;clearInterval(launchWatch);cover.hidden=true;document.body.classList.remove('starting','launch-error');document.body.classList.add('game-ready');for(const q of pending)frame.contentWindow?.postMessage(q,location.origin);pending=[];applySettings(settings());frame.focus();}
  if(m.type==='state'&&playing){const e={money:state.money,owned:state.owned,sales:state.sales,garage_value:state.garage_value};state={...state,...m.state,...e};}
  if(m.type==='pose'&&playing&&currentRoom?.started)rooms.sendPose(m.pose);
  if(m.type==='inspect'&&playing){if(currentRoom)rooms.inspect(m.car_id);garage(m.car_id)}
@@ -317,7 +364,7 @@ document.addEventListener('click',e=>{
  if(!target)return;
  switch(target.dataset.route){
    case 'home':home();break;
-   case 'continue':if(everPlayed&&currentRoom?.started){view.hidden=true;main.hidden=true;setPlaying(true);post('resume');}else if(getLatestSave()) resumeSave(getLatestSave());else createGame();break;
+   case 'continue':if(everPlayed&&currentRoom?.started){enter(state,true);}else if(getLatestSave()) resumeSave(getLatestSave());else createGame();break;
    case 'new':createGame();break;
    case 'load':renderLoad();break;
    case 'multiplayer':requestRooms();break;
