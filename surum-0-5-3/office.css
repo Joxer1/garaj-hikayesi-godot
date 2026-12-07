@@ -1,0 +1,62 @@
+.garageos{--os-base:#131824;--os-panel:#1a2130;--os-frame:#334058;--os-fg:#f5f6f9;--os-muted:#b9c3d3;--os-red:#ed4862;position:fixed;inset:0;z-index:1000;isolation:isolate;display:flex;flex-direction:column;overflow:hidden;background:#101827;color:var(--os-fg);font-size:clamp(.8rem,1vw,.94rem);line-height:1.35}
+.garageos-sky{position:absolute;inset:0;z-index:-2;background:radial-gradient(ellipse at 79% 18%,#283c68 0%,transparent 48%),linear-gradient(154deg,#16213e 6%,#241e3d 53%,#402334 77%,#10131f 100%)}
+.garageos-sky:after{position:absolute;content:"";inset:28% -4% 0;background:linear-gradient(160deg,#344367,#1a233c 60%,#121b2c);opacity:.7;clip-path:polygon(0 63%,15% 46%,24% 58%,35% 29%,56% 58%,68% 44%,82% 8%,100% 44%,100% 100%,0 100%);}
+.garageos button{font:inherit;color:inherit;border:1px solid #ffffff24;border-radius:.35rem;background:#263047;padding:.4rem .66rem;line-height:1.18;min-height:2rem;cursor:pointer}
+.garageos button:hover:not(:disabled){border-color:#ff7790;background:#372b46}
+.garageos button:disabled{opacity:.6;cursor:wait}
+.garageos button.accent{background:#9f293e;border-color:#df526d}
+.garageos button.accent:hover{background:#c13752}
+.garageos-shortcuts{position:absolute;inset:1rem auto 4rem .66rem;width:min(16vw,8rem);display:grid;grid-template-columns:1fr;align-content:start;gap:.42rem;overflow:auto}
+.garageos button.garageos-shortcut{padding:.4rem .12rem;min-height:3.15rem;background:transparent;border-color:transparent;display:grid;gap:.3rem;justify-items:center;font-size:1.25rem;color:#f8c1cc;text-shadow:0 1px 5px #0e1425}
+.garageos-shortcut small{line-height:1.1;text-align:center;font-size:.69rem;color:var(--os-fg);text-shadow:0 1px 5px #060813;}
+.garageos-windows{position:relative;flex:1;min-height:0;margin:1rem max(1.2rem,5vw) 1rem min(18vw,9rem);pointer-events:none}
+.garageos-window{position:absolute;inset:2% 2% 4% 1%;max-width:82rem;min-height:0;display:flex;flex-direction:column;pointer-events:auto;border:1px solid #596686;background:#131a28;border-radius:.5rem;box-shadow:0 1.5rem 3rem #0008;overflow:hidden}
+.garageos-window.maximized{inset:0;max-width:none;transform:none!important}
+.garageos-titlebar{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:.4rem .55rem .4rem .78rem;min-height:2.6rem;color:#d0d7e8;background:#232b3d;border-bottom:1px solid #57617a66;user-select:none;touch-action:none;cursor:grab;font-weight:700;letter-spacing:.06em;font-size:.72rem}
+.garageos-titlebar:active{cursor:grabbing}
+.garageos-window-actions,.garageos-row-controls{display:flex;flex-wrap:wrap;gap:.32rem}
+.garageos .garageos-titlebar button{display:grid;place-items:center;padding:0;min-height:1.7rem;width:1.85rem;background:#152033;border-color:transparent;font-size:1rem}
+.garageos .garageos-titlebar button.window-close:hover{background:#bc2845}
+.garageos-window-body{overflow:auto;flex:1;min-height:0;padding:clamp(.65rem,2vw,1.3rem);overscroll-behavior:contain}
+.garageos h2,.garageos h3,.garageos p{margin:.2rem 0 .55rem}
+.garageos-hero{position:relative;display:grid;align-content:end;gap:.25rem;min-height:7.6rem;margin-bottom:.76rem;background:linear-gradient(105deg,#151929 5%,transparent 75%),repeating-linear-gradient(153deg,#394054 0 20px,#2c354a 20px 21px);border:1px solid #59627a;border-radius:.45rem;padding:.75rem 1rem;overflow:hidden}
+.garageos-hero h2{font-size:clamp(1.2rem,3vw,2.2rem);margin:0;}
+.garageos-hero p{font-size:.64rem;letter-spacing:.18em;color:#ffbeca;margin:0;font-weight:850}
+.garageos-hero small{color:#e5d5d9}
+.garageos-hero button{justify-self:start;margin:.28rem 0 0}
+.garageos-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.3rem),1fr));gap:.48rem;margin-bottom:.72rem}
+.garageos-card,.garageos-box{min-width:0;padding:.6rem .68rem;background:#1b2536;border:1px solid #53617d65;border-radius:.42rem;}
+.garageos-card{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:0 .45rem}
+.garageos-card strong{overflow-wrap:anywhere}
+.garageos-card-symbol{grid-row:span 2;display:grid;place-items:center;width:1.7rem;height:1.7rem;background:#4a2a40;color:#ff98ad;border-radius:.32rem;font-weight:800}
+.garageos-card small,.garageos-note,.garageos-stock-row small{color:var(--os-muted)}
+.garageos-overview{display:grid;grid-template-columns:1.25fr 1fr;gap:.65rem}
+.garageos-box>button{margin:.22rem .24rem .18rem 0}
+.garageos-mini-row,.garageos-filters{display:flex;gap:.55rem;align-items:center;flex-wrap:wrap}
+.garageos-mini-row{justify-content:space-between;border-top:1px solid #52617a60;padding:.43rem 0}
+.garageos-filters{margin-bottom:.58rem}
+.garageos input,.garageos select,.garageos textarea{background:#111929;color:var(--os-fg);font:inherit;border:1px solid #546078;border-radius:.34rem;max-width:100%;padding:.39rem .5rem;min-height:2.05rem}
+.garageos textarea{resize:vertical}
+.garageos-rows,.garageos-form{display:grid;gap:.45rem}
+.garageos-form{grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));align-items:end;border:1px solid #53617d65;border-radius:.42rem;padding:.6rem;margin-bottom:.64rem}
+.garageos-field{display:grid;gap:.24rem;color:var(--os-muted)}
+.garageos-stock-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:.62rem;padding:.53rem .66rem;border:1px solid #52617a60;border-radius:.39rem;background:#1b2536;overflow-wrap:break-word}
+.garageos-stock-row small{display:block;margin-top:.18rem}
+.garageos-stock-glyph,.garageos-stock-row img{display:grid;place-items:center;width:2.5rem;height:1.8rem;color:#ffadbc;background:#4e293e;border-radius:.25rem;object-fit:contain}
+.garageos-table-wrap{overflow:auto}
+.garageos-table{min-width:19rem}
+.garageos-table th,.garageos-table td{border-color:#52617a60;padding:.48rem .56rem}
+.garageos-task{display:flex;align-items:center;gap:.46rem;min-height:2.8rem;padding:.38rem max(.62rem,env(safe-area-inset-right)) max(.38rem,env(safe-area-inset-bottom)) max(.62rem,env(safe-area-inset-left));background:#151d30;border-top:1px solid #64739b90;z-index:80}
+.garageos-tabs{display:flex;flex:1;min-width:0;overflow:auto;gap:.3rem}
+.garageos-tabs button{white-space:nowrap;min-width:max-content}
+.garageos-tabs [aria-pressed=true]{background:#373551;border-color:#ab5f7a}
+.garageos-task time{display:block;white-space:nowrap;color:var(--os-muted)}
+.garageos-start{position:absolute;bottom:3.15rem;left:.65rem;z-index:90;display:grid;gap:.28rem;width:min(15rem,90vw);padding:.7rem;background:#172236;border:1px solid #616e88;border-radius:.42rem;box-shadow:0 .75rem 2rem #0008}
+.garageos-start button{text-align:left}
+.garageos-toast{position:absolute;z-index:101;right:.8rem;bottom:3.35rem;max-width:min(23rem,88vw);pointer-events:none;visibility:hidden;opacity:0;padding:.62rem .83rem;border:1px solid #687283;border-radius:.42rem;background:#20352f;transition:opacity .16s}
+.garageos-toast.show{visibility:visible;opacity:1}.garageos-toast.error{background:#542533}
+@media(max-width:700px){.garageos-shortcuts{display:none}.garageos-windows{margin:.4rem}.garageos-window{inset:0;transform:none!important}.garageos-overview{grid-template-columns:1fr}.garageos-task time{display:none}}
+@media(max-width:410px){.garageos-titlebar{letter-spacing:0}.garageos-stock-row{grid-template-columns:minmax(0,1fr) auto}.garageos-stock-row img,.garageos-stock-row .garageos-stock-glyph{display:none}.garageos-task{gap:.22rem}.garageos-task button{padding:.4rem .34rem;font-size:.72rem}}
+
+/* A still from this showroom, loaded only when the dashboard opens. */
+.garageos .garageos-hero{background-image:linear-gradient(90deg,#202639 4%,rgba(27,31,48,.89) 35%,rgba(30,24,35,.17) 100%),url('office-showroom.webp');background-size:cover;background-position:center,right center}
