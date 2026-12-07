@@ -41,10 +41,11 @@ var lights: Array[SpotLight3D] = []
 const AVATAR_NAMES = ["Deniz", "Emir", "Selin", "Aras"]
 const AVATAR_HEIGHTS = [1.67, 1.78, 1.64, 1.76]
 const AVATAR_COPY = ["Çizgili bluz · Koyu etek", "Koyu takım · Gömlek ve kravat", "Spor üst · Koyu pantolon", "Bordo gömlek · Kot"]
-const AVATAR_SCENES = [
-    preload("res://assets/Deniz.glb"), preload("res://assets/Emir.glb"),
-    preload("res://assets/Selin.glb"), preload("res://assets/Aras.glb")
-]
+const AVATAR_PATHS := ["res://assets/Deniz.glb","res://assets/Emir.glb","res://assets/Selin.glb","res://assets/Aras.glb"]
+var avatar_resources: Dictionary = {}
+var bootstrapping := true
+var display_catalog: Node3D
+var loaded_car_models: Dictionary = {}
 var avatar_pool: Array[Node3D] = []
 var avatar_animators: Array[AnimationPlayer] = []
 const PLAYER_PREFS = "user://avatar.cfg"
@@ -90,7 +91,11 @@ var outdoor_sun_level := .78
 var reflection_quality := "local"
 var floor_gloss := .70
 var glass_surface: ShaderMaterial
-var gallery_sky: PanoramaSkyMaterial
+var gallery_sky: ShaderMaterial
+var sky_light_key := Vector2(-1,-1)
+var probe_light_key := Vector2(-1,-1)
+const FURNITURE_CASTERS := ["res://assets/WorkDesk.glb","res://assets/SideTable.glb","res://assets/Lounge.glb","res://assets/ToolChest.glb","res://assets/FileCabinet.glb"]
+var furniture_casters: Array[MeshInstance3D] = []
 var base_scale := 1.0
 var show_tutorial := true
 var keys := {"forward":KEY_W,"back":KEY_S,"left":KEY_A,"right":KEY_D,"sprint":KEY_SHIFT,
@@ -120,8 +125,14 @@ var office_busy_until := 0
 
 func _ready() -> void:
     Engine.max_fps = 0 # The browser refresh cadence remains in charge on Web.
+    managed = OS.has_feature("web") and bool(JavaScriptBridge.eval("Boolean(window.garajManaged)"))
+    if managed:
+        RenderingServer.render_loop_enabled = false
+        await get_tree().process_frame
     build_lighting()
-    build_room()
+    if managed: await get_tree().process_frame
+    await build_room()
+    if managed: await get_tree().process_frame
     setup_walkway()
     setup_camera()
     if ResourceLoader.exists("res://motion_camera.gd"):
@@ -132,9 +143,10 @@ func _ready() -> void:
     is_mobile = get_viewport().get_visible_rect().size.aspect() < 0.95
     if OS.has_feature("web"):
         is_mobile = bool(JavaScriptBridge.eval("matchMedia('(pointer: coarse)').matches"))
-    managed = OS.has_feature("web") and bool(JavaScriptBridge.eval("Boolean(window.garajManaged)"))
+    if managed: await get_tree().process_frame
     setup_interface()
     apply_quality(not is_mobile)
+    bootstrapping = false
     if managed:
         setup_front_camera()
         show_front()
@@ -208,25 +220,24 @@ func build_lighting() -> void:
     var world := WorldEnvironment.new()
     hdr = Environment.new()
     hdr.background_mode = Environment.BG_SKY
-    var panorama := PanoramaSkyMaterial.new()
-    panorama.panorama = preload("res://assets/sunset.hdr")
-    panorama.energy_multiplier = 0.83
-    gallery_sky = panorama
+    gallery_sky = ShaderMaterial.new()
+    gallery_sky.shader = preload("res://gallery_golden_sky.gdshader")
+    gallery_sky.set_shader_parameter("panorama",preload("res://assets/sunset.hdr"))
     var sky := Sky.new()
-    sky.sky_material = panorama
+    sky.sky_material = gallery_sky
+    sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
     sky.radiance_size = Sky.RADIANCE_SIZE_128
     hdr.sky = sky
-    hdr.sky_rotation = Vector3(0, deg_to_rad(24), 0)
     hdr.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
     hdr.ambient_light_color = Color("#f1e8df")
-    hdr.ambient_light_energy = 0.69
+    hdr.ambient_light_energy = 0.44
     hdr.ambient_light_sky_contribution = 0.0
     hdr.adjustment_enabled = true
-    hdr.adjustment_contrast = 1.02
-    hdr.adjustment_saturation = 0.93
+    hdr.adjustment_contrast = 1.06
+    hdr.adjustment_saturation = 0.96
     hdr.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
     hdr.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-    hdr.tonemap_exposure = 1.0
+    hdr.tonemap_exposure = 0.88
     hdr.glow_intensity = 0.39
     hdr.glow_strength = 0.75
     hdr.glow_bloom = 0.034
@@ -255,7 +266,7 @@ func build_lighting() -> void:
     fill.name = "Galeri armatür ışığı"
     fill.position = Vector3(0.3, 2.6, -0.9)
     fill.light_color = Color("#ffedda")
-    fill.light_energy = 1.36
+    fill.light_energy = 0.77
     fill.shadow_enabled = false
     fill.omni_range = 9.0
     fill.omni_attenuation = 1.3
@@ -264,7 +275,7 @@ func build_lighting() -> void:
     relight.name = "Banko üzerinde yumuşak dolgu"
     relight.position = Vector3(1.8,2.55,-3.30)
     relight.light_color = Color("#f3c298")
-    relight.light_energy = 0.66
+    relight.light_energy = 0.38
     relight.shadow_enabled = false
     relight.omni_range = 4.6
     add_child(relight)
@@ -272,7 +283,7 @@ func build_lighting() -> void:
     for pos: Vector3 in [Vector3(-2.65,3.30,.15), Vector3(2.50,3.30,-3.3), Vector3(2.50,3.30,3.15)]:
         var lamp := SpotLight3D.new()
         lamp.light_color = Color("#ffe0ba")
-        lamp.light_energy = .77
+        lamp.light_energy = .52
         lamp.shadow_enabled = false
         lamp.spot_range = 5.5
         lamp.spot_angle = 51.0
@@ -287,7 +298,8 @@ func build_lighting() -> void:
     mirror.position = Vector3(0.0, 1.05, 0.0)
     mirror.size = Vector3(12.5, 4.4, 11.8)
     mirror.box_projection = true
-    mirror.interior = true
+    mirror.interior = false
+    mirror.ambient_mode = ReflectionProbe.AMBIENT_DISABLED
     mirror.intensity = 0.92
     mirror.max_distance = 17.0
     mirror.enable_shadows = false
@@ -332,6 +344,7 @@ func build_room() -> void:
             box("Armatür çelik askısı",Vector3(x,3.529,z),Vector3(1.38,.085,.13),steel,false)
             prop("res://assets/CeilingFixture.glb",Vector3(x,3.437,z),.053,0.0,"_d")
 
+    if managed: await get_tree().process_frame
     # Backwall right of opening, and side wall. Split lower wear is masked in the texture.
     finish_panel("Arka açık sıva",Vector3(1.62,2.40,-5.55),Vector3(8.84,2.97,0.24),wall)
     finish_panel("Arka gri alt duvar",Vector3(1.62,0.425,-5.55),Vector3(8.84,0.85,0.24),worn)
@@ -380,6 +393,7 @@ func build_room() -> void:
         box("Kapı cam dikme",Vector3(x,2.922,-5.52),Vector3(0.068,0.54,0.13),dark)
     glass_pane(Vector3(-4.37,2.922,-5.535),Vector2(3.05,.52),0.0,glass)
     box("Giriş eşik",Vector3(-4.37,0.008,-5.50),Vector3(3.05,0.018,0.30),dark,false)
+    if managed: await get_tree().process_frame
     # Furnishings use scanned PBR materials; the textile is one surface.
     var rug := simple(Color.WHITE,0.96)
     rug.albedo_texture = preload("res://assets/ShowroomRug.jpg")
@@ -398,6 +412,7 @@ func build_room() -> void:
 
     prop("res://assets/WorkDesk.glb",Vector3(.77,.004,-4.08),.91,0.0)
     setup_office_props()
+    if managed: await get_tree().process_frame
     prop("res://assets/FileCabinet.glb",Vector3(2.64,.006,-5.08),1.74,0.0)
     var ivory := simple(Color("#b8a788"),0.53)
     # Ready-made photogrammetry/PBR pieces, kept at real-world scale.
@@ -415,6 +430,7 @@ func build_room() -> void:
     planter.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
     add_child(planter)
     prop("res://assets/Calathea.glb",Vector3(4.78,.34,-4.73),.93,33.0,"_b")
+    if managed: await get_tree().process_frame
     prop("res://assets/ToolChest.glb",Vector3(-1.75,0.01,-4.98),0.78,8.0)
     prop("res://assets/WallClock.glb",Vector3(4.20,2.24,-5.36),0.44,0.0)
     var ledger := simple(Color("#524039"),0.82)
@@ -432,7 +448,7 @@ func build_room() -> void:
     register_architectural_casters()
 
 func register_architectural_casters() -> void:
-    # Only structural meshes, not the number of products or props, set the baseline shadow load.
+    # Structural shadows stay constant; furniture casts within the same sun pass.
     var shell_names := ["Tavan kaplaması","Çelik kiriş gövdesi","Arka açık sıva","Arka gri alt duvar",
         "Sağ açık sıva","Sağ gri alt duvar","Giriş arkası sıva","Pencere kaide","Üst taşıyıcı",
         "Kapı çelik kılavuz","Kepenk kutusu","Kapı cam dikme"]
@@ -563,6 +579,8 @@ func prop(path: String, pos: Vector3, height: float, rotate: float, one_variant:
     var set := false
     for child: MeshInstance3D in object.find_children("*","MeshInstance3D",true,false):
         child.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+        if path in FURNITURE_CASTERS:
+            furniture_casters.append(child)
         var b := (object.global_transform.affine_inverse() * child.global_transform) * child.get_aabb()
         bounds = bounds.merge(b) if set else b
         set = true
@@ -713,14 +731,19 @@ func set_angle(index: int) -> void:
 
 func set_lighting_period(daylight: bool) -> void:
     warm = daylight
-    if gallery_sky != null:
-        gallery_sky.energy_multiplier = .87 if warm else .38
-    sun.rotation_degrees = Vector3(-34,-64,0) if warm else Vector3(-19,-71,0)
-    sun.light_color = Color("#ffe5c1") if warm else Color("#ffc991")
-    sun.light_energy = (.28+(1.12 if warm else .65)*outdoor_sun_level) if outdoor_sun_level > 0.0 else 0.0
+    # A low sun reaches through the west glazing instead of washing out the ceiling.
+    sun.rotation_degrees = Vector3(-23,-108,0) if warm else Vector3(-13,-78,0)
+    sun.light_color = Color("#ffd29e") if warm else Color("#f4ac79")
+    sun.light_energy = (.12 + (.92 if warm else .60)*outdoor_sun_level) if outdoor_sun_level > 0.0 else 0.0
     sun.visible = outdoor_sun_level > 0.0
-    fill.light_energy = 1.32 if warm else 1.43
-    sun.shadow_opacity = (.34 if shadow_quality == "low" else .69 if shadow_quality == "high" else .53) * (1.0 if warm else .78)
+    fill.light_energy = .73 if warm else .86
+    sun.shadow_opacity = (.50 if shadow_quality == "low" else .84 if shadow_quality == "high" else .74) * (1.0 if warm else .87)
+    var key := Vector2(1 if warm else 0,outdoor_sun_level)
+    if gallery_sky != null and not sky_light_key.is_equal_approx(key):
+        sky_light_key = key
+        gallery_sky.set_shader_parameter("daytime",warm)
+        gallery_sky.set_shader_parameter("sun_direction",sun.transform.basis.z.normalized())
+        gallery_sky.set_shader_parameter("sun_strength",outdoor_sun_level)
     if is_instance_valid(light_button):
         light_button.text = "Işık: sabah" if warm else "Işık: akşam"
 
@@ -730,10 +753,14 @@ func toggle_sun() -> void:
 func set_reflections() -> void:
     shine = reflection_quality != "off"
     mirror.visible = reflection_quality == "local"
-    mirror.intensity = lerpf(.57,1.05,floor_gloss)
+    mirror.intensity = lerpf(.75,1.20,floor_gloss)
+    if mirror.visible and not probe_light_key.is_equal_approx(sky_light_key):
+        probe_light_key = sky_light_key
+        # UPDATE_ONCE recaptures on transform change, not on every gameplay frame.
+        mirror.position.y = 1.05 if mirror.position.y > 1.05 else 1.052
     hdr.reflected_light_source = Environment.REFLECTION_SOURCE_SKY if shine else Environment.REFLECTION_SOURCE_DISABLED
-    gallery_tile.roughness = lerpf(.96,.40,floor_gloss)
-    gallery_tile.metallic_specular = lerpf(.23,.61,floor_gloss) if shine else .18
+    gallery_tile.roughness = lerpf(.85,.25,floor_gloss)
+    gallery_tile.metallic_specular = lerpf(.27,.66,floor_gloss) if shine else .18
     if glass_surface != null:
         glass_surface.set_shader_parameter("sheen_scale", (0.0 if not shine else .72 if reflection_quality == "sky" else 1.05))
     if is_instance_valid(reflect_button):
@@ -765,6 +792,8 @@ func configure_shadow_budget() -> void:
     sun.directional_shadow_split_1 = .36
     sun.directional_shadow_blend_splits = high
     sun.directional_shadow_max_distance = minf(shadow_reach,14.0) if shadow_quality == "low" else shadow_reach
+    for item in furniture_casters:
+        item.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if using_shadows and shadow_quality != "low" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
     for car: Node3D in car_bodies.values(): mark_moveable_meshes(car)
     for avatar: Node3D in avatar_pool: mark_moveable_meshes(avatar)
     for avatar: Node3D in peers.values(): mark_moveable_meshes(avatar)
@@ -848,6 +877,7 @@ func setup_interface() -> void:
         touch_hint.add_theme_color_override("font_color",Color(1.0,.91,.73,.60))
 
 func _process(delta: float) -> void:
+    if bootstrapping: return
     if managed:
         link_timer += delta
         if link_timer >= .035:
@@ -924,7 +954,7 @@ func setup_walkway() -> void:
     solid(Vector3(10.26,1.25,-5.18),Vector3(8.42,2.5,.16))
 
 func _physics_process(delta: float) -> void:
-    if choosing or menu_mode or game_pause:
+    if bootstrapping or choosing or menu_mode or game_pause:
         return
     if managed and web_mouse_locked and not is_mobile:
         var packets: Variant = JavaScriptBridge.eval("window.garajTakeMouse()")
@@ -994,7 +1024,7 @@ func _notification(what: int) -> void:
             Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func _unhandled_input(event: InputEvent) -> void:
-    if not is_instance_valid(view) or menu_mode or game_pause:
+    if bootstrapping or not is_instance_valid(view) or menu_mode or game_pause:
         return
     if choosing:
         picker_input(event)
@@ -1135,10 +1165,11 @@ func setup_character_ui() -> void:
     guide.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
     footer.add_child(guide)
 
-func start_character_picker() -> void:
+func start_character_picker(requested_avatar: int = -1) -> void:
     var config := ConfigFile.new()
     if config.load(PLAYER_PREFS) == OK:
         selected_avatar = clampi(int(config.get_value("player","avatar",0)),0,AVATAR_NAMES.size()-1)
+    if requested_avatar >= 0: selected_avatar = requested_avatar
     setup_character_ui()
     preview_pivot = Node3D.new()
     preview_pivot.position = Vector3(.15,.008,1.24)
@@ -1155,10 +1186,9 @@ func start_character_picker() -> void:
     preview_light.omni_range = 5.5
     preview_light.position = Vector3(.64,2.24,3.45)
     add_child(preview_light)
-    # Instance once. Selection never reads a GLB from disk, frees a skin,
-    # rebuilds its skeleton, or instantiates a replacement.
-    for i in range(AVATAR_SCENES.size()):
-        build_avatar(i)
+    # The web menu already shows the picker; only load the chosen gameplay rig.
+    avatar_pool.resize(AVATAR_PATHS.size())
+    avatar_animators.resize(AVATAR_PATHS.size())
     open_character_picker()
 
 func set_display_cars_visible(value: bool) -> void:
@@ -1166,6 +1196,7 @@ func set_display_cars_visible(value: bool) -> void:
         var car: CharacterBody3D = car_bodies[id]
         if not is_instance_valid(car): continue
         var enabled: bool = value and id in owned_cars
+        if enabled: ensure_car_visual(id)
         car.visible = enabled
         car.collision_layer = 1 if enabled else 0
         car.collision_mask = 1 if enabled else 0
@@ -1192,8 +1223,16 @@ func open_character_picker() -> void:
     preview_view.make_current()
     select_avatar(selected_avatar)
 
+func avatar_resource(index: int) -> PackedScene:
+    if not avatar_resources.has(index):
+        avatar_resources[index] = load(AVATAR_PATHS[index])
+    return avatar_resources[index] as PackedScene
+
 func build_avatar(index: int) -> void:
-    var model := AVATAR_SCENES[index].instantiate() as Node3D
+    if is_instance_valid(avatar_pool[index]): return
+    var packed := avatar_resource(index)
+    if packed == null: return
+    var model := packed.instantiate() as Node3D
     preview_pivot.add_child(model)
     var inverse := model.global_transform.affine_inverse()
     var bounds := AABB()
@@ -1211,12 +1250,15 @@ func build_avatar(index: int) -> void:
     install_stance(model)
     model.hide()
     model.process_mode = Node.PROCESS_MODE_DISABLED
-    avatar_pool.append(model)
+    avatar_pool[index] = model
     var players := model.find_children("*","AnimationPlayer",true,false)
-    avatar_animators.append(players[0] as AnimationPlayer if not players.is_empty() else null)
+    avatar_animators[index] = players[0] as AnimationPlayer if not players.is_empty() else null
 
 func select_avatar(index: int) -> void:
     selected_avatar = posmod(index, AVATAR_NAMES.size())
+    build_avatar(selected_avatar)
+    if not is_instance_valid(avatar_pool[selected_avatar]): return
+    if active_skin == avatar_pool[selected_avatar] and active_skin.visible: return
     char_name.text = AVATAR_NAMES[selected_avatar]
     char_info.text = AVATAR_COPY[selected_avatar]
     char_buttons[selected_avatar].set_pressed_no_signal(true)
@@ -1312,19 +1354,13 @@ func setup_display_cars() -> void:
     var script := load("res://car_display.gd") as Script if ResourceLoader.exists("res://car_display.gd") else null
     if script == null:
         return
-    var display: Node3D = script.new()
-    add_child(display)
+    display_catalog = script.new()
+    add_child(display_catalog)
     for i in range(CAR_IDS.size()):
         var c := CharacterBody3D.new()
         c.motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
         c.position = CAR_POS[i]
         add_child(c)
-        var model := display.call("spawn",i,Vector3.ZERO,0.0) as Node3D
-        if model == null:
-            c.queue_free()
-            continue
-        model.reparent(c,false)
-        mark_moveable_meshes(c)
         var collider := CollisionShape3D.new()
         var shape := BoxShape3D.new()
         shape.size = Vector3(1.58,1.24,3.74)
@@ -1334,6 +1370,15 @@ func setup_display_cars() -> void:
         c.rotation_degrees.y = CAR_YAW[i]
         car_bodies[CAR_IDS[i]] = c
     set_display_cars_visible(false)
+
+func ensure_car_visual(id: String) -> void:
+    if loaded_car_models.has(id) or not is_instance_valid(display_catalog): return
+    var c := car_bodies[id] as Node3D
+    var model := display_catalog.call("spawn",CAR_IDS.find(id),Vector3.ZERO,0.0) as Node3D
+    if model == null: return
+    model.reparent(c,false)
+    mark_moveable_meshes(c)
+    loaded_car_models[id] = true
 
 func setup_front_camera() -> void:
     front_camera = Camera3D.new()
@@ -1380,18 +1425,21 @@ func apply_message(m: Dictionary) -> void:
         "menu": show_front()
         "preview":
             menu_mode = false
-            if not is_instance_valid(character_ui): start_character_picker()
+            var target_avatar := clampi(int(m.get("avatar",0)),0,3)
+            if not is_instance_valid(character_ui): start_character_picker(target_avatar)
             elif not choosing: open_character_picker()
-            select_avatar(clampi(int(m.get("avatar",0)),0,3))
+            select_avatar(target_avatar)
+            RenderingServer.render_loop_enabled = true
         "rotate":
             if choosing: preview_pivot.rotate_y(float(m.get("direction",1))*.28)
         "play":
             var source: Dictionary = m.get("state",{})
             game_online = bool(m.get("multiplayer",false))
             menu_mode = false
-            if not is_instance_valid(character_ui): start_character_picker()
+            var target_avatar := clampi(int(source.get("avatar",0)),0,3)
+            if not is_instance_valid(character_ui): start_character_picker(target_avatar)
             elif not choosing: open_character_picker()
-            select_avatar(clampi(int(source.get("avatar",0)),0,3))
+            select_avatar(target_avatar)
             finish_character_picker()
             clear_look_input()
             if bool(m.get("reset",false)):
@@ -1416,6 +1464,7 @@ func apply_message(m: Dictionary) -> void:
             game_pause = false
             player_started = true
             set_owned_cars(source.get("owned",[]))
+            RenderingServer.render_loop_enabled = true
         "office-focus": focus_office()
         "office-leave": leave_office()
         "office-suspend-render":
@@ -1593,7 +1642,9 @@ func read_peer(pose: Dictionary) -> void:
     var point := Vector3(float(pose.x),float(pose.y),float(pose.z))
     if not peers.has(id):
         var av := clampi(int(pose.get("avatar",0)),0,3)
-        var skin := AVATAR_SCENES[av].instantiate() as Node3D
+        var packed := avatar_resource(av)
+        if packed == null: return
+        var skin := packed.instantiate() as Node3D
         add_child(skin)
         skin.position = point
         mark_moveable_meshes(skin)
