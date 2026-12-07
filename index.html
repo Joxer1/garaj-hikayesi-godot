@@ -102,7 +102,7 @@ body {
 		</noscript>
 
 		<div id="status">
-			<img id="status-splash" class="show-image--true fullsize--true use-filter--true" src="v0-4-0.png" alt="">
+			<img id="status-splash" class="show-image--true fullsize--true use-filter--true" src="v0-4-1.png" alt="">
 			<p id="load-text" style="position:absolute;bottom:14%;font:600 15px system-ui;color:#fff0d7">Galeri yükleniyor…</p><progress id="status-progress"></progress>
 			<div id="status-notice"></div>
 		</div>
@@ -111,18 +111,35 @@ body {
 const fetchAsset = window.fetch.bind(window);
 window.fetch = async (request, options) => {
  const url = new URL(typeof request === 'string' || request instanceof URL ? request : request.url, location.href);
- const wasm = url.pathname.endsWith('/v0-4-0.wasm');
- if (url.origin !== location.origin || (!wasm && !url.pathname.endsWith('/v0-4-0.pck'))) return fetchAsset(request, options);
+ const wasm = url.pathname.endsWith('/v0-4-1.wasm');
+ if (url.origin !== location.origin || (!wasm && !url.pathname.endsWith('/v0-4-1.pck'))) return fetchAsset(request, options);
  // Reuse the exact same engine build across releases when its bytes match.
- url.pathname = wasm && true ? url.pathname.replace('/v0-4-0.wasm', '/v0-2-0.wasm.gz') : url.pathname + '.gz';
- const response = await fetchAsset(url, options);
- if (!response.ok || !response.body) throw new Error('Godot motor dosyası alınamadı (' + response.status + ').');
+ url.pathname = wasm && true ? url.pathname.replace('/v0-4-1.wasm', '/v0-2-0.wasm.gz') : url.pathname + '.gz';
+ url.search = ''; // Assets are immutable by filename, not by launch query.
+ let cache = null;
+ let response = null;
+ try {
+   cache = await globalThis.caches?.open('garaj-hikayesi-godot-builds-v1');
+   if (cache) response = await cache.match(url.href);
+ } catch (_) { cache = null; } // Private mode or storage disabled: use network.
+ if (!response) {
+   response = await fetchAsset(url.href, options);
+   if (cache && response.ok && response.body) {
+     cache.put(url.href, response.clone()).then(async () => {
+       // Keep up to three distinct scene versions; preserve the shared engine.
+       const keys = (await cache.keys()).filter(k => new URL(k.url).pathname.endsWith('.pck.gz'));
+       const older = keys.filter(k => k.url !== url.href);
+       if (keys.length > 3) await Promise.all(older.slice(0,keys.length-3).map(k => cache.delete(k)));
+     }).catch(() => {}); // Full disk must never prevent playing.
+   }
+ }
+ if (!response.ok || !response.body) throw new Error('Godot dosyası alınamadı (' + response.status + ').');
  if (!globalThis.DecompressionStream) throw new Error('Güncel Chrome, Firefox veya Safari kullanın.');
  return new Response(response.body.pipeThrough(new DecompressionStream('gzip')), {headers:{'Content-Type':wasm ? 'application/wasm' : 'application/octet-stream'}});
 };
-</script><script src="v0-4-0.js"></script>
+</script><script src="v0-4-1.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"v0-4-0","experimentalVK":false,"fileSizes":{"v0-4-0.pck":17015536,"v0-4-0.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"v0-4-1","experimentalVK":false,"fileSizes":{"v0-4-1.pck":16374136,"v0-4-1.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
