@@ -11,7 +11,11 @@ assert re.fullmatch(r"\d+\.\d+\.\d+", version)
 stem="v"+version.replace(".","-")
 dst.mkdir(exist_ok=False,parents=True)
 (dst/".nojekyll").touch()
+web=Path(__file__).parent
+menu_available = (web/"menu.html").exists()
 index=(src/"index.html").read_text()
+if menu_available:
+ index=index.replace("</head>", '<script src="game-bridge.js"></script></head>',1)
 old_engine = Path(sys.argv[4]) if len(sys.argv)>4 else None
 reuse_engine = False
 if old_engine and old_engine.is_file():
@@ -88,5 +92,14 @@ with packed.open("rb") as source:
  for part in range(2):
   (dst/(stem+".pck.gz.part"+str(part))).write_bytes(source.read(length))
 packed.unlink()
-(dst/"index.html").write_text(index)
-(dst/"surumler.html").write_text((Path(__file__).parent/"versions.html").read_text().replace("{{CURRENT}}",html.escape(version)).replace("{{ENTRY}}",stem+".html"))
+if menu_available:
+ menu=(web/"menu.html").read_text().replace("{{GAME_ENTRY}}",stem+".html").replace("<html ",'<html data-version="'+html.escape(version)+'" ',1)
+ (dst/"index.html").write_text(menu)
+ (dst/(stem+"-menu.html")).write_text(menu)
+ for f in ("menu.css","menu.js","game-bridge.js","settings.js","saves.js","rooms.js","audio.js","online-config.js"):
+  if (web/f).exists(): shutil.copyfile(web/f,dst/f)
+ if (web/"audio").exists():
+  shutil.copytree(web/"audio",dst/"audio", ignore=shutil.ignore_patterns("*.import"))
+else:
+ (dst/"index.html").write_text(index)
+(dst/"surumler.html").write_text((web/"versions.html").read_text().replace("{{CURRENT}}",html.escape(version)).replace("{{ENTRY}}",stem+("-menu.html" if menu_available else ".html")))

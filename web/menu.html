@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0a0d">
+<title>Galeri | Otomotiv Simülasyonu</title>
+<link rel="stylesheet" href="menu.css">
+<script src="online-config.js"></script>
+<script type="module" src="menu.js"></script>
+</head>
+<body>
+<svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 12 7-12 7z"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v2M16 5a3 3 0 0 1 0 6m4 9v-2a5 5 0 0 0-3-4.6"/></symbol>
+<symbol id="i-save" viewBox="0 0 24 24"><path d="M3 7h7l2 2h9v11H3zM3 7V4h8l2 2h8v3"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m10 3-.7 2.4-2 .9L5 5.2 3 8.7l1.8 1.8v3L3 15.3l2 3.5 2.3-1.1 2 .9.7 2.4h4l.7-2.4 2-.9 2.3 1.1 2-3.5-1.8-1.8v-3L21 8.7l-2-3.5-2.3 1.1-2-.9L14 3z"/></symbol>
+<symbol id="i-exit" viewBox="0 0 24 24"><path d="M11 4H4v16h7m3-12 4 4-4 4m4-4H8"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6m-6-6h12"/></symbol>
+<symbol id="i-profile" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3"/><path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/></symbol>
+</svg>
+<iframe id="game-frame" title="Galeri 3B oyun sahnesi" src="{{GAME_ENTRY}}?menu=1" allow="fullscreen; autoplay; gamepad" allowfullscreen tabindex="-1"></iframe>
+<div id="game-placeholder" aria-hidden="true"></div>
+<div class="vignette" aria-hidden="true"></div>
+<header class="top-bar">
+  <div class="brand" aria-label="Galeri Otomotiv Simülasyonu">
+    <svg class="brand-mark" viewBox="0 0 112 26" aria-hidden="true"><path d="M3 24l10-8 19-4L50 4l24-1 16 8 16 5 3 6M12 23h13m62 0h14M30 17c20-3 44-3 60 0" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span class="brand-title">GALERİ<span>.</span></span>
+    <span class="brand-caption">OTOMOTİV SİMÜLASYONU</span>
+  </div>
+  <button type="button" id="profile-button" class="profile-button" aria-label="Oyuncu adını düzenle">
+    <span id="profile-avatar" class="profile-avatar"><svg class="icon" aria-hidden="true"><use href="#i-profile"/></svg></span>
+    <span class="profile-info"><strong id="profile-name">Oyuncu</strong><small id="profile-level">Seviye 1</small></span>
+    <svg class="icon profile-arrow" aria-hidden="true"><use href="#i-arrow"/></svg>
+  </button>
+</header>
+<main id="main-menu" class="main-menu">
+  <nav aria-label="Ana menü">
+    <button type="button" class="menu-action primary" data-route="continue"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>Oyuna Devam Et</span><svg class="icon arrow" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+    <button type="button" class="menu-action" data-route="new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>Yeni Oyun</span><svg class="icon arrow" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+    <button type="button" class="menu-action" data-route="multiplayer"><svg class="icon" aria-hidden="true"><use href="#i-users"/></svg><span>Çok Oyunculu</span><svg class="icon arrow" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+    <button type="button" class="menu-action" data-route="load"><svg class="icon" aria-hidden="true"><use href="#i-save"/></svg><span>Kayıt Yükle</span><svg class="icon arrow" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+    <button type="button" class="menu-action" data-route="settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg><span>Ayarlar</span><svg class="icon arrow" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+    <button type="button" class="menu-action" data-route="exit"><svg class="icon" aria-hidden="true"><use href="#i-exit"/></svg><span>Çıkış</span><svg class="icon arrow" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+  </nav>
+</main>
+<section id="view-panel" class="view-panel" aria-labelledby="view-title" hidden>
+  <header class="view-header">
+    <div><div class="eyebrow">GALERİ / KONTROL PANELİ</div><h1 id="view-title" tabindex="-1"></h1></div>
+    <button type="button" class="btn back-button" data-route="home"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg> Ana Menü</button>
+  </header>
+  <div id="view-content" class="view-content"></div>
+</section>
+<button type="button" id="return-menu" class="btn return-menu" data-route="home" aria-label="Ana menüye dön"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg> Menü</button>
+<footer class="menu-footer"><span id="menu-status" role="status" aria-live="polite"></span><span id="version-label"></span></footer>
+<noscript>Oyunu açmak için JavaScript gerekli.</noscript>
+</body>
+</html>

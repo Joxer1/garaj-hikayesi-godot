@@ -22,6 +22,13 @@ var quality_button: Button
 var high_quality := true
 var relight: OmniLight3D
 var player: CharacterBody3D
+var player_capsule: CapsuleShape3D
+var player_collider: CollisionShape3D
+var crouch_ratio := 0.0
+var was_jump := false
+var motion: RefCounted
+var motion_ready := false
+const STANCE = preload("res://avatar_stance.gd")
 var is_mobile := false
 var touch_origin := Vector2.ZERO
 var move_touch := -1
@@ -55,18 +62,62 @@ var active_anim: AnimationPlayer
 var active_clip := StringName()
 var preview_drag := -1
 
+
+const CAR_IDS = ["city","coupe","utility"]
+const CAR_POS = [Vector3(-3.45,0,.95), Vector3(-.25,0,.30), Vector3(3.0,0,.32)]
+const CAR_YAW = [-12.0,11.0,-17.0]
+var managed := false
+var menu_mode := false
+var game_pause := false
+var player_started := false
+var game_online := false
+var front_camera: Camera3D
+var orbit_time := 0.0
+var play_time := 0.0
+var link_timer := 0.0
+var save_timer := 0.0
+var cam_sensitivity := 1.0
+var game_fov := 70.0
+var max_view := 75.0
+var texture_filter := BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+var using_shadows := true
+var base_scale := 1.0
+var show_tutorial := true
+var keys := {"forward":KEY_W,"back":KEY_S,"left":KEY_A,"right":KEY_D,"sprint":KEY_SHIFT,
+    "interact":KEY_E,"drive":KEY_F,"brake":KEY_SPACE,"inventory":KEY_I,"menu":KEY_ESCAPE}
+var car_bodies := {}
+var owned_cars: Array = []
+var current_driver_car := ""
+var car_speed := 0.0
+var my_id := ""
+var room_id := ""
+var peers := {}
+var peer_anim := {}
+var peer_goal := {}
+var vehicle_goal := {}
+
 func _ready() -> void:
     Engine.max_fps = 0 # The browser refresh cadence remains in charge on Web.
     build_lighting()
     build_room()
     setup_walkway()
     setup_camera()
+    if ResourceLoader.exists("res://motion_camera.gd"):
+        motion = (load("res://motion_camera.gd") as Script).new()
+        motion_ready = motion != null
+        if motion_ready: motion.reset_view(pitch,yaw,0.0)
+    setup_display_cars()
     is_mobile = get_viewport().get_visible_rect().size.aspect() < 0.95
     if OS.has_feature("web"):
         is_mobile = bool(JavaScriptBridge.eval("matchMedia('(pointer: coarse)').matches"))
     setup_interface()
     apply_quality(not is_mobile)
-    if not "--capture" in OS.get_cmdline_user_args():
+    managed = OS.has_feature("web") and bool(JavaScriptBridge.eval("Boolean(window.garajManaged)"))
+    if managed:
+        setup_front_camera()
+        show_front()
+        link("ready")
+    elif not "--capture" in OS.get_cmdline_user_args():
         start_character_picker()
     if "--capture" in OS.get_cmdline_user_args():
         await get_tree().create_timer(1.7).timeout
@@ -477,7 +528,9 @@ func setup_camera() -> void:
     var capsule := CapsuleShape3D.new()
     capsule.radius = .23
     capsule.height = 1.65
+    player_capsule = capsule
     var collider := CollisionShape3D.new()
+    player_collider = collider
     collider.shape = capsule
     collider.position.y = .835
     player.add_child(collider)
@@ -494,7 +547,7 @@ func setup_camera() -> void:
 func adjust_camera_fov() -> void:
     var area := get_viewport().get_visible_rect().size
     if area.y > 1.0:
-        view.fov = lerpf(92.0,62.0,clampf((area.x/area.y-0.45)/0.85,0.0,1.0))
+        view.fov = clampf(game_fov + maxf(0.0,1.0-area.x/area.y)*29.0,55.0,116.0)
 
 func set_angle(index: int) -> void:
     view.position = Vector3(0,1.58,0)
@@ -517,6 +570,7 @@ func set_angle(index: int) -> void:
     player.velocity = Vector3.ZERO
     yaw = view.rotation.y
     pitch = view.rotation.x
+    if motion_ready: motion.reset_view(pitch,yaw,crouch_ratio)
 
 func toggle_sun() -> void:
     warm = not warm
@@ -541,7 +595,7 @@ func apply_quality(on: bool) -> void:
     mirror.intensity = .91
     gallery_tile.normal_scale = .46 if on else .27
     var vp := get_viewport()
-    vp.scaling_3d_scale = 0.76 if is_mobile and not on else 1.0
+    vp.scaling_3d_scale = base_scale * (0.76 if is_mobile and not on else 1.0)
     vp.msaa_3d = Viewport.MSAA_DISABLED
     quality_button.text = "Kalite: üst" if on else "Kalite: hafif"
 
@@ -581,11 +635,16 @@ func setup_interface() -> void:
     var pick := Button.new()
     pick.text = "Karakter"
     pick.pressed.connect(open_character_picker)
+    var inspect_button := Button.new()
+    inspect_button.text = "İncele"
+    inspect_button.pressed.connect(inspect_nearest)
     var perspective := Button.new()
     perspective.text = "Görüş"
     perspective.pressed.connect(toggle_perspective)
     var buttons: Array[Button] = [angle_button, light_button, reflect_button, quality_button, pick, perspective]
+    if not OS.has_feature("web"): inspect_button.free()
     if OS.has_feature("web"):
+        buttons.append(inspect_button)
         var versions := Button.new()
         versions.text = "Sürümler"
         versions.pressed.connect(func(): JavaScriptBridge.eval("location.assign('surumler.html')"))
@@ -610,8 +669,32 @@ func setup_interface() -> void:
         touch_hint.add_theme_font_size_override("font_size",36)
         touch_hint.add_theme_color_override("font_color",Color(1.0,.91,.73,.60))
 
-func _process(_delta: float) -> void:
-    if choosing:
+func _process(delta: float) -> void:
+    if managed:
+        link_timer += delta
+        if link_timer >= .035:
+            link_timer = 0
+            poll_link()
+        if menu_mode:
+            orbit_time += delta
+            front_camera.position = Vector3(-2.20 + sin(orbit_time*.22)*1.45, 1.54+sin(orbit_time*.14)*.19, 4.80)
+            front_camera.look_at(Vector3(.75,.75,-.5))
+            return
+        if not choosing and not game_pause:
+            play_time += delta
+            save_timer += delta
+            if save_timer >= .09:
+                save_timer = 0
+                if game_online and not room_id.is_empty():
+                    if current_driver_car.is_empty():
+                        link("pose",{"pose":pose_data()})
+                    else:
+                        var c: Node3D = car_bodies[current_driver_car]
+                        link("vehicle-pose",{"pose":{"type":"vehicle_pose","car_id":current_driver_car,"x":c.position.x,"y":c.position.y,"z":c.position.z,"yaw":wrapf(c.rotation.y,-PI,PI)}})
+                if int(play_time*10) % 10 <= 1:
+                    link("state",{"state":save_state()})
+        render_peers(delta)
+    if choosing or game_pause or not show_tutorial:
         return
     if is_mobile:
         compact.text = "Sol taraf: yürü  ·  Sağ taraf: bak"
@@ -656,19 +739,48 @@ func setup_walkway() -> void:
     solid(Vector3(10.26,1.25,-5.18),Vector3(8.42,2.5,.16))
 
 func _physics_process(delta: float) -> void:
-    if choosing:
+    if choosing or menu_mode or game_pause:
+        return
+    if not current_driver_car.is_empty():
+        move_car(delta)
         return
     var axis := touch_move
-    axis.x += float(Input.is_physical_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
-    axis.y += float(Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) - float(Input.is_physical_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))
+    axis.x += float(held("right") or Input.is_key_pressed(KEY_RIGHT)) - float(held("left") or Input.is_key_pressed(KEY_LEFT))
+    axis.y += float(held("back") or Input.is_key_pressed(KEY_DOWN)) - float(held("forward") or Input.is_key_pressed(KEY_UP))
     axis = axis.limit_length()
     var direction := Vector3(axis.x,0.0,axis.y).rotated(Vector3.UP,yaw)
-    var speed := 3.85 if Input.is_key_pressed(KEY_SHIFT) else 2.65
+    var crouch: bool = Input.is_physical_key_pressed(KEY_C) or Input.is_physical_key_pressed(KEY_CTRL)
+    if not crouch and crouch_ratio > .01:
+        var origin := player.position + Vector3.UP * player_capsule.height
+        var ray := PhysicsRayQueryParameters3D.create(origin,player.position+Vector3.UP*1.66,1,[player.get_rid()])
+        if not get_world_3d().direct_space_state.intersect_ray(ray).is_empty(): crouch = true
+    crouch_ratio = move_toward(crouch_ratio,1.0 if crouch else 0.0,delta*5.4)
+    player_capsule.height = lerpf(1.65,1.11,crouch_ratio)
+    player_collider.position.y = player_capsule.height*.5+.01
+    var sprint: bool = held("sprint") and crouch_ratio < .16
+    var speed := lerpf(3.85 if sprint else 2.65,1.36,crouch_ratio)
     player.velocity.x = move_toward(player.velocity.x,direction.x * speed,delta * 18.0)
     player.velocity.z = move_toward(player.velocity.z,direction.z * speed,delta * 18.0)
-    player.velocity.y = -0.5 if player.is_on_floor() else maxf(-6.0,player.velocity.y - 9.8 * delta)
+    var jump := Input.is_physical_key_pressed(KEY_SPACE)
+    if player.is_on_floor() and jump and not was_jump and crouch_ratio < .28:
+        player.velocity.y = 3.8
+    else:
+        player.velocity.y = -.5 if player.is_on_floor() else maxf(-14.0,player.velocity.y-9.8*delta)
+    was_jump = jump
     player.move_and_slide()
-    update_perspective(delta)
+    if is_instance_valid(active_skin): stance_ratio(active_skin,crouch_ratio)
+    if motion_ready and not third_person:
+        var local_velocity := player.velocity.rotated(Vector3.UP,-yaw)
+        motion.step(delta,local_velocity,player.is_on_floor(),sprint,crouch_ratio)
+        yaw = motion.yaw
+        pitch = motion.pitch
+        view.position = Vector3.UP * motion.offset.y + Vector3(motion.offset.x,0,motion.offset.z).rotated(Vector3.UP,yaw)
+        view.rotation = motion.camera_rotation
+        if motion.step_crossed:
+            link("footstep")
+        if motion.landed: pass
+    else:
+        update_perspective(delta)
 
 func _notification(what: int) -> void:
     if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
@@ -679,7 +791,7 @@ func _notification(what: int) -> void:
             Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func _unhandled_input(event: InputEvent) -> void:
-    if not is_instance_valid(view):
+    if not is_instance_valid(view) or menu_mode or game_pause:
         return
     if choosing:
         picker_input(event)
@@ -712,8 +824,18 @@ func _unhandled_input(event: InputEvent) -> void:
     elif event is InputEventMouseMotion and not is_mobile and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
         turn_camera(event.screen_relative)
     elif event is InputEventKey and event.pressed and not event.echo:
-        if event.keycode == KEY_ESCAPE and not is_mobile:
-            Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+        var key: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
+        if key == int(keys.menu):
+            if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+                Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+            elif managed:
+                link("state",{"state":save_state()})
+                link("return")
+            return
+        if key == int(keys.interact) and managed: inspect_nearest()
+        if key == int(keys.drive) and managed: request_drive()
+        if key == int(keys.inventory) and managed: link("inventory")
+        if key == KEY_F5 and managed: link("state",{"state":save_state()}); link("save")
         if event.keycode == KEY_1: set_angle(0)
         if event.keycode == KEY_2: set_angle(1)
         if event.keycode == KEY_3: set_angle(2)
@@ -725,8 +847,11 @@ func _unhandled_input(event: InputEvent) -> void:
         if event.keycode == KEY_V: toggle_perspective()
 
 func turn_camera(delta: Vector2) -> void:
-    yaw -= delta.x * 0.0028
-    pitch = clampf(pitch - delta.y * 0.0028,deg_to_rad(-87.0),deg_to_rad(72.0))
+    if motion_ready and not third_person and current_driver_car.is_empty():
+        motion.add_look(delta,cam_sensitivity*.0028)
+        return
+    yaw -= delta.x * 0.0028 * cam_sensitivity
+    pitch = clampf(pitch - delta.y * .0028 * cam_sensitivity,-1.46,1.26)
     if not third_person:
         view.rotation = Vector3(pitch,yaw,0)
 
@@ -841,7 +966,7 @@ func open_character_picker() -> void:
     drag_id = -1
     touch_move = Vector2.ZERO
     play_controls.hide()
-    character_ui.show()
+    character_ui.visible = not managed
     preview_light.show()
     preview_view.make_current()
     select_avatar(selected_avatar)
@@ -861,6 +986,7 @@ func build_avatar(index: int) -> void:
         var f := float(AVATAR_HEIGHTS[index]) / bounds.size.y
         model.scale = Vector3.ONE*f
         model.position.y = -bounds.position.y*f
+    install_stance(model)
     model.hide()
     model.process_mode = Node.PROCESS_MODE_DISABLED
     avatar_pool.append(model)
@@ -915,6 +1041,7 @@ func toggle_perspective() -> void:
     if choosing or not is_instance_valid(active_skin):
         return
     third_person = not third_person
+    if motion_ready: motion.reset_view(pitch,yaw,crouch_ratio)
     active_skin.visible = third_person
     update_perspective(0.0)
 
@@ -957,3 +1084,311 @@ func picker_input(event: InputEvent) -> void:
             KEY_3: select_avatar(2)
             KEY_4: select_avatar(3)
             KEY_ENTER, KEY_KP_ENTER: finish_character_picker()
+
+func setup_display_cars() -> void:
+    var script := load("res://car_display.gd") as Script if ResourceLoader.exists("res://car_display.gd") else null
+    if script == null:
+        return
+    var display: Node3D = script.new()
+    add_child(display)
+    for i in range(CAR_IDS.size()):
+        var c := CharacterBody3D.new()
+        c.motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
+        c.position = CAR_POS[i]
+        add_child(c)
+        var model := display.call("spawn",i,Vector3.ZERO,0.0) as Node3D
+        if model == null:
+            c.queue_free()
+            continue
+        model.reparent(c,false)
+        var collider := CollisionShape3D.new()
+        var shape := BoxShape3D.new()
+        shape.size = Vector3(1.58,1.24,3.74)
+        collider.shape = shape
+        collider.position.y = .68
+        c.add_child(collider)
+        c.rotation_degrees.y = CAR_YAW[i]
+        car_bodies[CAR_IDS[i]] = c
+
+func setup_front_camera() -> void:
+    front_camera = Camera3D.new()
+    front_camera.fov = 61
+    front_camera.far = 44
+    add_child(front_camera)
+    front_camera.position = Vector3(-2.2,1.65,4.8)
+    front_camera.look_at(Vector3(.75,.75,-.5))
+
+func show_front() -> void:
+    menu_mode = true
+    game_pause = true
+    Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+    touch_move = Vector2.ZERO
+    choosing = false
+    if is_instance_valid(character_ui): character_ui.hide()
+    if is_instance_valid(preview_light): preview_light.hide()
+    if is_instance_valid(active_skin): active_skin.hide()
+    play_controls.hide()
+    front_camera.make_current()
+
+func link(type: String, payload: Dictionary = {}) -> void:
+    if managed:
+        payload["type"] = type
+        JavaScriptBridge.eval("window.garajSend("+JSON.stringify(payload)+")")
+
+func poll_link() -> void:
+    var raw: Variant = JavaScriptBridge.eval("window.garajDrain()")
+    if not raw is String:
+        return
+    var messages: Variant = JSON.parse_string(raw)
+    if not messages is Array:
+        return
+    for m in messages:
+        if m is Dictionary: apply_message(m)
+
+func apply_message(m: Dictionary) -> void:
+    match String(m.get("type","")):
+        "settings": apply_game_settings(m.get("settings",{}))
+        "menu": show_front()
+        "preview":
+            menu_mode = false
+            if not is_instance_valid(character_ui): start_character_picker()
+            elif not choosing: open_character_picker()
+            select_avatar(clampi(int(m.get("avatar",0)),0,3))
+        "rotate":
+            if choosing: preview_pivot.rotate_y(float(m.get("direction",1))*.28)
+        "play":
+            var source: Dictionary = m.get("state",{})
+            game_online = bool(m.get("multiplayer",false))
+            menu_mode = false
+            if not is_instance_valid(character_ui): start_character_picker()
+            elif not choosing: open_character_picker()
+            select_avatar(clampi(int(source.get("avatar",0)),0,3))
+            finish_character_picker()
+            if bool(m.get("reset",false)):
+                if not current_driver_car.is_empty(): end_drive()
+                set_angle(0)
+                if source.has("x") and source.has("z"):
+                    player.position = Vector3(clampf(float(source.x),-15.5,14),.02,clampf(float(source.z),-19,5.0))
+                    yaw = wrapf(float(source.get("yaw",0)),-PI,PI)
+                    pitch = clampf(float(source.get("pitch",0)),-1.46,1.26)
+                    if motion_ready: motion.reset_view(pitch,yaw,0.0)
+                    update_perspective(0)
+                if not game_online:
+                    var vehicle_positions: Dictionary = source.get("vehicles",{})
+                    for i in range(CAR_IDS.size()):
+                        var id: String = CAR_IDS[i]
+                        if not car_bodies.has(id): continue
+                        var fallback: Vector3 = CAR_POS[i]
+                        var v: Dictionary = vehicle_positions.get(id,{})
+                        car_bodies[id].position = Vector3(float(v.get("x",fallback.x)),0,float(v.get("z",fallback.z)))
+                        car_bodies[id].rotation.y = float(v.get("yaw",deg_to_rad(CAR_YAW[i])))
+            play_time = maxf(0,float(source.get("play_seconds",0)))
+            owned_cars = source.get("owned",[])
+            game_pause = false
+            player_started = true
+        "pause":
+            game_pause = true
+            Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+        "resume":
+            if player_started:
+                game_pause = false
+                menu_mode = false
+                play_controls.show()
+                view.make_current()
+        "economy": owned_cars = m.get("economy",{}).get("owned",[])
+        "drive-granted": start_drive(String(m.get("car_id","")))
+        "room": sync_room(m.get("room",null),String(m.get("user_id","")))
+        "peer": read_peer(m.get("pose",{}))
+        "online-event": read_online_event(m.get("event",{}))
+
+func parse_key(code: String) -> int:
+    if code.begins_with("Key") and code.length() == 4: return code.unicode_at(3)
+    if code.begins_with("Digit") and code.length() == 6: return code.unicode_at(5)
+    return int({"Space":KEY_SPACE,"Escape":KEY_ESCAPE,"ShiftLeft":KEY_SHIFT,"ShiftRight":KEY_SHIFT,
+        "ArrowUp":KEY_UP,"ArrowDown":KEY_DOWN,"ArrowLeft":KEY_LEFT,"ArrowRight":KEY_RIGHT,
+        "Tab":KEY_TAB,"Enter":KEY_ENTER,"ControlLeft":KEY_CTRL,"ControlRight":KEY_CTRL,
+        "Backspace":KEY_BACKSPACE,"Period":KEY_PERIOD,"Comma":KEY_COMMA,
+        "Minus":KEY_MINUS,"Equal":KEY_EQUAL}.get(code,0))
+
+func held(action: String) -> bool:
+    return Input.is_physical_key_pressed(int(keys.get(action,0)))
+
+func apply_game_settings(s: Dictionary) -> void:
+    cam_sensitivity = clampf(float(s.get("sensitivity",1.0)),.2,3.0)
+    game_fov = clampf(float(s.get("fov",70.0)),55.0,105.0)
+    show_tutorial = bool(s.get("tutorial",true))
+    compact.visible = show_tutorial
+    if is_instance_valid(touch_hint): touch_hint.visible = show_tutorial
+    Engine.max_fps = clampi(int(s.get("fpsLimit",0)),0,144)
+    max_view = clampf(float(s.get("viewDistance",80)),25,100)
+    view.far = max_view
+    sun.directional_shadow_max_distance = 15 if s.get("shadowQuality") == "medium" else 26
+    using_shadows = s.get("shadowQuality") != "low"
+    sun.shadow_enabled = using_shadows
+    var height := float(String(s.get("resolution","auto")).get_slice("x",1)) if String(s.get("resolution","auto")).contains("x") else 0.0
+    base_scale = clampf(height/maxf(320.0,get_viewport().get_visible_rect().size.y),.62,1.32) if height > 0 else 1.0
+    var filters := {"low":BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS,"medium":BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS,"high":BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC}
+    texture_filter = int(filters.get(s.get("textureQuality","high"),BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC))
+    for mesh: MeshInstance3D in find_children("*","MeshInstance3D",true,false):
+        if mesh.material_override is BaseMaterial3D:
+            mesh.material_override.texture_filter = texture_filter
+    var controls: Dictionary = s.get("controls",{})
+    for action in keys.keys():
+        var mapped := parse_key(String(controls.get(action,"")))
+        if mapped != 0: keys[action] = mapped
+    apply_quality(s.get("quality") != "low")
+    adjust_camera_fov()
+    if motion_ready: motion.apply_settings(s)
+
+func nearest_car() -> String:
+    var best := 3.3
+    var found := ""
+    for k: String in car_bodies:
+        var c: Node3D = car_bodies[k]
+        var distance := c.position.distance_to(player.position)
+        if distance < best:
+            best = distance
+            found = k
+    return found
+
+func inspect_nearest() -> void:
+    var id := nearest_car()
+    if id.is_empty(): link("inventory")
+    else: link("inspect",{"car_id":id})
+
+func request_drive() -> void:
+    if not current_driver_car.is_empty(): end_drive(); return
+    var id := nearest_car()
+    if not id.is_empty(): link("drive-request",{"car_id":id})
+
+func start_drive(id: String) -> void:
+    if not car_bodies.has(id) or not current_driver_car.is_empty(): return
+    current_driver_car = id
+    car_speed = 0
+    if is_instance_valid(active_skin): active_skin.hide()
+    link("cue",{"name":"vehicle-start"})
+
+func end_drive() -> void:
+    if not car_bodies.has(current_driver_car): return
+    var c: Node3D = car_bodies[current_driver_car]
+    var id := current_driver_car
+    current_driver_car = ""
+    player.position = c.position + c.basis.x*1.34 + Vector3.UP*.05
+    yaw = c.rotation.y
+    if motion_ready: motion.reset_view(pitch,yaw,crouch_ratio)
+    update_perspective(0.0)
+    link("drive-exit",{"car_id":id})
+    link("cue",{"name":"vehicle-stop"})
+
+func move_car(delta: float) -> void:
+    var c: CharacterBody3D = car_bodies[current_driver_car]
+    var throttle := float(held("forward")) - float(held("back")) - touch_move.y
+    var steer := float(held("left")) - float(held("right")) - touch_move.x
+    var target := clampf(throttle,-1,1)*(5.8 if throttle>=0 else 2.6)
+    car_speed = move_toward(car_speed,target,(13.0 if held("brake") else 4.9)*delta)
+    if held("brake"): car_speed = move_toward(car_speed,0.0,13.0*delta)
+    c.rotation.y = wrapf(c.rotation.y + steer*clampf(absf(car_speed)*.35,0,1.5)*delta*signf(car_speed),-PI,PI)
+    c.velocity = -c.basis.z*car_speed
+    c.move_and_slide()
+    if c.get_slide_collision_count()>0: car_speed *= .42
+    player.position = c.position + c.basis.x*1.28 + Vector3.UP*.16
+    var anchor := c.position + Vector3(0,.98,0)
+    var orbit := c.basis.z*4.6 + Vector3(0,1.5,0)
+    var ray := PhysicsRayQueryParameters3D.create(anchor,anchor+orbit,1,[player.get_rid(),c.get_rid()])
+    var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+    view.global_position = anchor+orbit if hit.is_empty() else hit.position-orbit.normalized()*.22
+    view.look_at(anchor-c.basis.z*.65)
+
+func pose_data() -> Dictionary:
+    return {"x":player.position.x,"y":player.position.y,"z":player.position.z,"yaw":wrapf(yaw,-PI,PI),
+        "avatar":selected_avatar,"crouch":crouch_ratio,"grounded":player.is_on_floor(),
+        "animation":"idle" if Vector2(player.velocity.x,player.velocity.z).length() < .45 else ("run" if held("sprint") else "walk")}
+
+func save_state() -> Dictionary:
+    var out := pose_data()
+    out["pitch"] = pitch
+    out["play_seconds"] = int(play_time)
+    var cars := {}
+    for id: String in car_bodies:
+        var c: Node3D = car_bodies[id]
+        cars[id] = {"x":c.position.x,"z":c.position.z,"yaw":c.rotation.y}
+    out["vehicles"] = cars
+    return out
+
+func sync_room(room: Variant, uid: String) -> void:
+    my_id = uid
+    var next := String(room.get("id","")) if room is Dictionary else ""
+    if next != room_id:
+        for p: String in peers.keys(): peers[p].queue_free()
+        peers.clear();peer_anim.clear();peer_goal.clear();vehicle_goal.clear()
+        room_id = next
+    if not room is Dictionary: return
+    owned_cars = room.get("state",{}).get("cars",[])
+    var allowed := {}
+    for m in room.get("members",[]):
+        if m.get("connected",true): allowed[String(m.get("id",""))] = true
+    for p: String in peers.keys():
+        if not allowed.has(p):
+            peers[p].queue_free()
+            peers.erase(p);peer_anim.erase(p);peer_goal.erase(p)
+    for pose in room.get("poses",[]): read_peer(pose)
+    for vehicle in room.get("vehicles",[]): read_online_event(vehicle)
+
+func read_peer(pose: Dictionary) -> void:
+    var id := String(pose.get("user_id",""))
+    if id.is_empty() or id == my_id or pose.size()<4 or not pose.has("x"): return
+    var point := Vector3(float(pose.x),float(pose.y),float(pose.z))
+    if not peers.has(id):
+        var av := clampi(int(pose.get("avatar",0)),0,3)
+        var skin := AVATAR_SCENES[av].instantiate() as Node3D
+        add_child(skin)
+        skin.position = point
+        for mesh: MeshInstance3D in skin.find_children("*","MeshInstance3D",true,false): mesh.layers = 2
+        install_stance(skin)
+        peers[id]=skin
+        var animators := skin.find_children("*","AnimationPlayer",true,false)
+        if not animators.is_empty(): peer_anim[id]=animators[0]
+    peer_goal[id] = {"pos":point,"yaw":float(pose.yaw)+PI,"crouch":clampf(float(pose.get("crouch",0)),0,1),"walk":String(pose.get("animation","")) in ["walk","run"],"run":pose.get("animation")=="run"}
+
+func read_online_event(event: Dictionary) -> void:
+    var k := String(event.get("type",""))
+    var id := String(event.get("car_id",""))
+    var who := String(event.get("user_id",""))
+    if k == "vehicle_enter" and who == my_id:
+        start_drive(id)
+    elif k == "vehicle_pose" and who != my_id and car_bodies.has(id):
+        vehicle_goal[id] = event
+
+func render_peers(delta: float) -> void:
+    for id: String in peer_goal:
+        var goal: Dictionary = peer_goal[id]
+        var peer: Node3D = peers[id]
+        peer.position = peer.position.lerp(goal.pos,clampf(delta*12,0,1))
+        peer.rotation.y = lerp_angle(peer.rotation.y,float(goal.yaw),clampf(delta*12,0,1))
+        stance_ratio(peer,float(goal.crouch),clampf(delta*12,0,1))
+        if peer_anim.has(id):
+            var anim: AnimationPlayer = peer_anim[id]
+            var clip := &"Walk" if goal.walk else &"Idle"
+            if anim.current_animation != clip and anim.has_animation(clip):
+                anim.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
+                anim.play(clip,.14)
+            anim.speed_scale = 1.35 if goal.run else .7 if float(goal.crouch)>.5 else 1.0
+    for id: String in vehicle_goal:
+        if id == current_driver_car: continue
+        var g: Dictionary = vehicle_goal[id]
+        var c: Node3D = car_bodies[id]
+        c.position = c.position.lerp(Vector3(float(g.x),float(g.y),float(g.z)),clampf(delta*11,0,1))
+        c.rotation.y = lerp_angle(c.rotation.y,float(g.yaw),clampf(delta*11,0,1))
+
+
+func install_stance(avatar: Node3D) -> void:
+    var rigs := avatar.find_children("*","Skeleton3D",true,false)
+    if rigs.is_empty(): return
+    var modifier: SkeletonModifier3D = STANCE.new()
+    modifier.name = "LocalAndRemoteStance"
+    rigs[0].add_child(modifier)
+    avatar.set_meta("stance_ref",modifier)
+
+func stance_ratio(avatar: Node3D, ratio: float, weight: float = 1.0) -> void:
+    var modifier: Variant = avatar.get_meta("stance_ref",null)
+    if is_instance_valid(modifier): modifier.ratio = lerpf(modifier.ratio,ratio,weight)
