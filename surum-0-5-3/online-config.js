@@ -1,3 +1,3 @@
-// Empty = use the same HTTPS origin. For a static frontend with a separately
-// deployed server, set this to that server's HTTPS origin and configure GARAGE_ORIGINS.
+// The static preview cannot host online rooms.
 window.GARAJ_API_BASE = '';
+window.GARAJ_STATIC_PREVIEW = true;

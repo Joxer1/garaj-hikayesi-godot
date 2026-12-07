@@ -156,16 +156,22 @@ function createGame(name='Yeni Galeri') {
 function pickAvatar(initial,confirm){
  if(pickerDispose)pickerDispose();
  setPlaying(false);panel('Karakter Seçimi','picker');document.body.classList.add('picking');
- let selected=Math.max(0,Math.min(3,Number(initial?.avatar)||0)), viewer=null, alive=true;
+ let selected=Math.max(0,Math.min(3,Number(initial?.avatar)||0)), viewer=null, alive=true,autoSpin=true;
  avatarRequest=confirm;
  const desc=el('p','Galeriye girmeden önce karakterini seç.','picker-description');
  const buttons=el('div',null,'avatar-options');
  const stage=el('aside',null,'avatar-stage');stage.setAttribute('aria-label','Seçilen karakterin önizlemesi');
- const stand=el('div',null,'avatar-stand'), canvasWrap=el('div',null,'avatar-canvas'),fallback=el('img',null,'avatar-stage-fallback');
- fallback.alt='';fallback.decoding='async';
+ const stand=el('div',null,'avatar-stand'), canvasWrap=el('div',null,'avatar-canvas');
+ const loadingText=el('div','Karakter hazırlanıyor…','avatar-stage-loading');loadingText.setAttribute('aria-live','polite');
  const note=el('p','360°  ·  Sürükleyerek döndür','avatar-gesture'), title=el('strong',null,'avatar-stage-name');
  const marker=el('span','SEÇİLEN KARAKTER','avatar-stage-marker'), tag=el('div',null,'avatar-stage-tag');tag.append(marker,title);
- stage.append(stand,fallback,canvasWrap,tag,note);
+ const autoButton=action('Otomatik dönüş: Açık',()=>{
+   autoSpin=!autoSpin;viewer?.setAuto(autoSpin);
+   autoButton.textContent='Otomatik dönüş: '+(autoSpin?'Açık':'Kapalı');
+   autoButton.setAttribute('aria-pressed',String(autoSpin));
+ });
+ autoButton.classList.add('avatar-auto');autoButton.setAttribute('aria-pressed','true');autoButton.disabled=true;
+ stage.append(stand,canvasWrap,loadingText,tag,note,autoButton);
  document.body.append(stage); // Separate, motion-free menu layout when the picker is not visible.
  const previews=names.map((name,index)=>{
    const button=action('',()=>choose(index));const img=el('img');img.alt='';img.decoding='async';img.src='avatar-'+portraits[index]+'.webp';
@@ -179,7 +185,7 @@ function pickAvatar(initial,confirm){
  pickerDispose=dispose;
  const start=action('Galeriye gir',()=>{if(!avatarRequest)return;const run=avatarRequest;avatarRequest=null;dispose();run(selected)},true);
  const modelUrl=()=>new URL('turn-'+portraits[selected]+'.glb',location.href).href;
- function choose(i){selected=i;title.textContent=names[i];fallback.src='avatar-'+portraits[i]+'.webp';
+ function choose(i){selected=i;title.textContent=names[i];
    for(let k=0;k<4;k++)previews[k].setAttribute('aria-pressed',String(k===i));
    viewer?.select(modelUrl());
  }
@@ -187,14 +193,19 @@ function pickAvatar(initial,confirm){
  buttons.append(...previews);content.append(desc,buttons,footer);choose(selected);
  import('./avatar-preview.js').then(({mountAvatarSpinner})=>{
    if(!alive)return;
+   const showError=msg=>{
+     stage.classList.remove('model-ready');loadingText.hidden=false;loadingText.textContent=msg;
+     note.textContent='Karakterinle oyuna girebilirsin.';autoButton.disabled=true;
+   };
    viewer=mountAvatarSpinner(canvasWrap,{
-     pending:()=>stage.classList.remove('model-ready'),
-     ready:()=>stage.classList.add('model-ready'),
-     error:()=>{stage.classList.remove('model-ready');note.textContent='3B önizleme kullanılamıyor. Karakterinle oyuna girebilirsin.';}
+     pending:()=>{stage.classList.remove('model-ready');loadingText.textContent='Karakter hazırlanıyor…';loadingText.hidden=false;autoButton.disabled=true;},
+     ready:()=>{stage.classList.add('model-ready');loadingText.hidden=true;autoButton.disabled=false;note.textContent='360°  ·  Sürükleyerek döndür';},
+     error:()=>showError('3B önizleme yüklenemedi.')
    });
-   if(viewer)viewer.select(modelUrl());
-   else note.textContent='3B önizleme bu tarayıcıda kapalı. Oyuna yine girebilirsin.';
- }).catch(()=>{if(alive)note.textContent='3B önizleme yüklenemedi. Oyuna yine girebilirsin.';});
+   if(viewer){viewer.setAuto(autoSpin);viewer.select(modelUrl());}
+   else showError('Tarayıcın bu 3B önizlemeyi açamıyor.');
+ }).catch(()=>{if(alive){loadingText.textContent='3B önizleme yüklenemedi.';note.textContent='Karakterinle oyuna girebilirsin.';}});
+
 }
 function enter(initial,reset=false){
  if(pickerDispose)pickerDispose();
