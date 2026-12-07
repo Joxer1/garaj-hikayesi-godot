@@ -73,6 +73,10 @@ var display_name := SUGGESTED_NAME
 var active_slot := ""
 var running_slot := ""
 var save_slots: Dictionary = {}
+var scaled_ui: Control
+var game_overlay: Control
+var lan: Node
+var lan_status := ""
 var avatar_stage: SubViewportContainer
 var avatar_clip: SubViewport
 var avatar_model: Node3D
@@ -95,8 +99,7 @@ func _ready() -> void:
     )
     add_child(interval)
     interval.start()
-    if preferences.fullscreen and DisplayServer.get_name() != "headless":
-        DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+    _apply_native_display()
     get_viewport().size_changed.connect(func(): settings_requested.emit(engine_settings()))
     open_home()
 
@@ -183,7 +186,10 @@ func engine_settings() -> Dictionary:
         "dynamicShadows":quality=="high","headBob":true,"headBobStrength":68,"cameraSway":true,"cameraSwayStrength":44,
         "runCamera":true,"cameraSmoothing":25,"sensitivity":1.0,"fov":75,"tutorial":true
     },true)
-    for key in ["controls","headBob","headBobStrength","cameraSway","cameraSwayStrength","runCamera","cameraSmoothing","sensitivity","fov","tutorial","autosave","economy"]:
+    var resolution := String(preferences.get("resolution","auto"))
+    if resolution!="auto": profile.resolution=resolution
+    profile.viewDistance=int(preferences.get("viewDistance",100))
+    for key in ["controls","headBob","headBobStrength","cameraSway","cameraSwayStrength","runCamera","cameraSmoothing","sensitivity","fov","tutorial","autosave","economy","traffic"]:
         if preferences.has(key): profile[key] = preferences.get(key)
     return profile
 
@@ -283,9 +289,12 @@ func _build_interface() -> void:
     frame_outline.offset_left=10
     frame_outline.offset_right=-10
 
+    scaled_ui = Control.new()
+    screen.add_child(scaled_ui)
+    scaled_ui.mouse_filter=Control.MOUSE_FILTER_IGNORE
     menu_scroll = ScrollContainer.new()
     menu_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-    _full(menu_scroll,screen)
+    _full(menu_scroll,scaled_ui)
     menu_scroll.offset_bottom=-40
     var margins := MarginContainer.new()
     margins.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -351,14 +360,14 @@ func _build_interface() -> void:
     profile_chip.alignment = HORIZONTAL_ALIGNMENT_LEFT
     profile_chip.icon = _label_icon("profile")
     profile_chip.add_theme_constant_override("icon_max_width",24)
-    screen.add_child(profile_chip)
+    scaled_ui.add_child(profile_chip)
     profile_chip.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
     profile_chip.offset_left=-255
     profile_chip.offset_top=39
     profile_chip.offset_right=-44
     profile_chip.offset_bottom=91
     version_badge = _text("Windows  ·  "+version,13,SOFT)
-    screen.add_child(version_badge)
+    scaled_ui.add_child(version_badge)
     version_badge.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
     version_badge.offset_left=44
     version_badge.offset_right=260
@@ -370,7 +379,10 @@ func _build_interface() -> void:
         if bool(preferences.get("autosave",true)): autosave_requested.emit()
         menu_requested.emit()
     )
-    add_child(return_button)
+    game_overlay=Control.new()
+    game_overlay.mouse_filter=Control.MOUSE_FILTER_IGNORE
+    add_child(game_overlay)
+    game_overlay.add_child(return_button)
     return_button.theme=theme
     return_button.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
     return_button.offset_left = -104
@@ -381,19 +393,26 @@ func _build_interface() -> void:
     get_viewport().size_changed.connect(_resize_composition)
 
 func _resize_composition() -> void:
-    var available := get_viewport().get_visible_rect().size
+    if not is_instance_valid(scaled_ui): return
+    var pixel_size:=get_viewport().get_visible_rect().size
+    var ratio:=clampf(float(preferences.get("uiScale",110))/100.0,.85,1.30)
+    var available:=pixel_size/ratio
+    scaled_ui.scale=Vector2.ONE*ratio
+    scaled_ui.size=available
+    game_overlay.scale=Vector2.ONE*ratio
+    game_overlay.size=available
     var full := maxf(270.0,available.x-90.0)
     var wide := current_page in ["settings","avatars","saves","multiplayer"]
     var home := current_page=="home"
     menu_scroll.offset_left = -22 if available.x < 600 else 0
     menu_scroll.offset_right = 22 if available.x < 600 else 0
     menu_scroll.offset_bottom = -38
-    content_card.custom_minimum_size.x = minf(full+44.0 if available.x<600 else full,1160.0 if wide else 462.0 if not home else 320.0)
+    content_card.custom_minimum_size.x = minf(full+44.0 if available.x<600 else full,1160.0 if wide else 462.0 if not home else 322.0)
     if current_page=="avatars" and is_instance_valid(avatar_stage):
         avatar_stage.custom_minimum_size=Vector2(clampf(available.x-385,150,472),clampf(available.y-280,220,372))
 
 func _back_from_page() -> void:
-    if current_page=="inventory": _close_inventory()
+    if current_page=="garage": _close_garage()
     else: open_home()
 
 func _page(key: String, title: String, desc: String) -> void:
@@ -418,7 +437,7 @@ func _page(key: String, title: String, desc: String) -> void:
     updater_button = null
     deck.alignment = BoxContainer.ALIGNMENT_BEGIN if home else BoxContainer.ALIGNMENT_CENTER
     content_card.size_flags_vertical = Control.SIZE_SHRINK_BEGIN if home else Control.SIZE_SHRINK_CENTER
-    content_card.add_theme_stylebox_override("panel",_box(Color.TRANSPARENT,Color.TRANSPARENT,6) if home else _box(Color("#111a25f7"),Color("#606f82"),7))
+    content_card.add_theme_stylebox_override("panel",_box(Color.TRANSPARENT,Color.TRANSPARENT,6) if home else _box(Color("#0b1018fa"),Color("#788494"),7))
     for child in rows.get_children():
         rows.remove_child(child)
         child.queue_free()
@@ -442,8 +461,8 @@ func open_home() -> void:
     active_game = false
     boot_wait = false
     _page("home","Galeri","")
-    var resume := _nav("Oyuna Devam Et","play",_resume_save,true)
-    resume.disabled = not has_save()
+    var resume := _nav("Oyuna Devam Et","play",_resume_save if has_save() else _avatar_pick,true)
+    resume.tooltip_text = "" if has_save() else "İlk oyun için karakter seçimine geç."
     _nav("Yeni Oyun","plus",_avatar_pick)
     _nav("Çok Oyunculu","users",open_multiplayer)
     _nav("Kayıt Yükle","save",open_saves)
@@ -453,18 +472,20 @@ func open_home() -> void:
     _sync_update_status()
 
 func open_multiplayer() -> void:
-    _page("multiplayer","Çok Oyunculu","Çevrim içi odalar")
-    rows.add_child(_text("Çevrim içi sunucu bu sürüme bağlı değil. Tek oyunculu oyun açık.",18,SOFT))
-    _row("Ana Menü",open_home)
+    _page("multiplayer","Çok Oyunculu","Yerel ağ  ·  Şifre ve kayıt gerektirmez")
+    if not is_instance_valid(lan):
+        rows.add_child(_text("Yerel ağ bu cihazda kullanılamıyor.",18,SOFT))
+        return
+    lan.build(rows,display_name)
 
 func open_profile() -> void:
-    _page("profile","Oyuncu profili","Oyun içi adın")
+    _page("profile","Hesap Girişi","Sadece oyun içi kullanıcı adını yaz. Kayıt veya şifre gerekmez.")
     var name_field := LineEdit.new()
     name_field.max_length=20
     name_field.text=display_name
     name_field.custom_minimum_size.y=42
     rows.add_child(name_field)
-    _row("Kaydet",func():
+    _row("Giriş Yap",func():
         var new_name := name_field.text.strip_edges()
         if new_name.length()<2: return
         var old_name := display_name
@@ -715,11 +736,91 @@ func _apply_native_settings(next:Dictionary) -> bool:
     if not write_config():
         preferences=previous
         return false
-    if DisplayServer.get_name()!="headless":
-        DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if bool(preferences.fullscreen) else DisplayServer.WINDOW_MODE_WINDOWED)
+    _apply_native_display()
+    _resize_composition()
     settings_requested.emit(engine_settings())
     play_ui(true)
     return true
+
+func _apply_native_display() -> void:
+    if DisplayServer.get_name()=="headless": return
+    var fullscreen:=bool(preferences.get("fullscreen",false))
+    DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if fullscreen else DisplayServer.WINDOW_MODE_WINDOWED)
+    DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if bool(preferences.get("vsync",true)) else DisplayServer.VSYNC_DISABLED)
+    var resolution:=String(preferences.get("resolution","auto"))
+    if not fullscreen and resolution.contains("x"):
+        var parts:=resolution.split("x")
+        var requested:=Vector2i(int(parts[0]),int(parts[1]))
+        var bounds:=DisplayServer.screen_get_usable_rect()
+        if requested.x>=640 and requested.y>=360 and bounds.size.x>0:
+            var cap:=minf(1.0,minf(float(bounds.size.x)/requested.x,float(maxi(360,bounds.size.y-50))/requested.y))
+            DisplayServer.window_set_size(Vector2i(Vector2(requested)*cap))
+            DisplayServer.window_set_position(bounds.position + (bounds.size-DisplayServer.window_get_size())/2)
+
+func office_payload() -> Dictionary:
+    var snapshot:=state.duplicate(true)
+    snapshot["name"]=display_name
+    return snapshot
+
+func store_office(office:Dictionary) -> bool:
+    if not has_save(): return false
+    var previous:Dictionary=state.get("office",{})
+    state.office=office.duplicate(true)
+    if write_config(): return true
+    state.office=previous
+    return false
+
+func office_trade(action:String,id:String) -> bool:
+    if action not in ["buy","sell"] or not CARS.has(id) or not has_save(): return false
+    var item:Array=CARS[id]
+    var buy:=action=="buy"
+    var owned:Array=state.get("owned",[])
+    var price:=int(item[1] if buy else item[2])
+    if buy:
+        price=roundi(price*float({"easy":.84,"hard":1.16}.get(String(preferences.get("economy","normal")),1.0)))
+    if (buy and (owned.has(id) or int(state.money)<price)) or (not buy and not owned.has(id)): return false
+    var old:=state.duplicate(true)
+    if buy:
+        owned.append(id)
+        state.money-=price
+    else:
+        owned.erase(id)
+        state.money+=price
+        state.sales=int(state.get("sales",0))+1
+    state.owned=owned
+    var office:Dictionary=state.get("office",{})
+    var ledger:Array=office.get("ledger",[])
+    ledger.push_front({"title":("Araç alındı: " if buy else "Araç satıldı: ")+String(item[0]),"delta":-price if buy else price,"date":int(Time.get_unix_time_from_system()*1000.0)})
+    office.ledger=ledger.slice(0,120)
+    if not buy:
+        for row in office.get("listings",[]):
+            if row is Dictionary and String(row.get("car_id",row.get("carId","")))==id: row.active=false
+    state.office=office
+    if write_config():
+        economy_changed.emit(state.duplicate(true))
+        return true
+    state=old
+    return false
+
+func office_decor(key:String,value:String,_listed_cost:int) -> bool:
+    var prices:Dictionary={"wall":{"graphite":1200,"sand":1000},"lighting":{"warm":850,"cool":850},"floor":{"stone":1500},"studioLight":{"installed":3500}}
+    var amount:=int(prices.get(key,{}).get(value,0))
+    if amount<=0 or not has_save() or int(state.money)<amount: return false
+    var office:Dictionary=state.get("office",{}).duplicate(true)
+    var decor:Dictionary=office.get("decor",{})
+    if decor.get(key)==value: return false
+    var old_money:=int(state.money)
+    decor[key]=value
+    office.decor=decor
+    var ledger:Array=office.get("ledger",[])
+    ledger.push_front({"title":"Galeri düzenlemesi","delta":-amount,"date":int(Time.get_unix_time_from_system()*1000.0)})
+    office.ledger=ledger.slice(0,120)
+    state.money-=amount
+    if store_office(office):
+        economy_changed.emit(state.duplicate(true))
+        return true
+    state.money=old_money
+    return false
 
 func _money(amount: int) -> String:
     var text := str(amount)
@@ -729,65 +830,38 @@ func _money(amount: int) -> String:
         offset-=3
     return text+" ₺"
 
-func open_inventory(car_id: String = "") -> void:
-    if not has_save(): return
-    focused_car = car_id if CARS.has(car_id) else ""
-    _page("inventory","Galeri envanteri","Araç al, sat veya sahip olduğun bir araca bin.")
-    scoreboard.text = "Bakiye  ·  "+_money(int(state.money))
-    scoreboard.show()
-    for id in CARS.keys():
-        if not focused_car.is_empty() and id!=focused_car: continue
-        var info: Array = CARS[id]
-        var owned := bool(state.owned.has(id))
-        rows.add_child(_text(str(info[0])+"   ·   "+("Galerine ait" if owned else _money(int(info[1]))),15))
-        var actions := HBoxContainer.new()
-        actions.add_theme_constant_override("separation",8)
-        rows.add_child(actions)
-        if owned:
-            var sell := _button("Sat · "+_money(int(info[2])),_trade.bind(id,false))
-            var drive := _button("Araca bin",_drive.bind(id),true)
-            sell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-            drive.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-            actions.add_child(sell)
-            actions.add_child(drive)
-        else:
-            var buy := _button("Satın al",_trade.bind(id,true),true)
-            buy.disabled = int(state.money)<int(info[1])
-            buy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-            actions.add_child(buy)
-    if not focused_car.is_empty(): _row("Tüm araçlar",func(): open_inventory())
-    _row("Oyuna dön",_close_inventory)
+func open_my_cars(car_id:String = "") -> void:
+    focused_car=car_id if CARS.has(car_id) else ""
+    _page("garage","Araçlarım","Satın alma ve satış için galerideki bilgisayardan Galeri OS’u aç.")
+    var owned:Array=state.get("owned",[])
+    if owned.is_empty():
+        rows.add_child(_text("Henüz aracın yok.",20,SOFT))
+    for id in owned:
+        if not CARS.has(id) or not focused_car.is_empty() and id!=focused_car: continue
+        var group:=PanelContainer.new()
+        group.add_theme_stylebox_override("panel",_box(Color("#141c28"),Color("#536276"),6))
+        rows.add_child(group)
+        var line:=HBoxContainer.new()
+        group.add_child(line)
+        var title:=_text(String(CARS[id][0]),20)
+        title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+        line.add_child(title)
+        var status:=_text("Galeride",15,Color("#a8c6ad"))
+        line.add_child(status)
+        if not focused_car.is_empty():
+            var drive:=_button("Araca bin",_drive.bind(id),true)
+            drive.custom_minimum_size.x=110
+            line.add_child(drive)
+    if not focused_car.is_empty(): _row("Tüm araçlarım",func():open_my_cars())
+    _row("Oyuna dön",_close_garage,true)
 
-func _trade(id: String, buy: bool) -> void:
-    if not CARS.has(id) or not has_save(): return
-    var info: Array = CARS[id]
-    var old := state.duplicate(true)
-    if buy:
-        if state.owned.has(id) or int(state.money)<int(info[1]): return
-        state.owned.append(id)
-        state.money -= int(info[1])
-    else:
-        if not state.owned.has(id): return
-        state.owned.erase(id)
-        state.money += int(info[2])
-        state.sales = int(state.get("sales",0))+1
-    if not write_config():
-        state = old
-        footer.show()
-        footer.text = "İşlem kaydedilemedi."
-        return
-    economy_changed.emit(state.duplicate(true))
-    open_inventory(focused_car)
-    footer.show()
-    footer.text = "Araç satın alındı." if buy else "Araç satıldı."
-
-func _close_inventory() -> void:
+func _close_garage() -> void:
     finish_transition()
     resume_requested.emit()
 
-func _drive(id: String) -> void:
+func _drive(id:String) -> void:
     if not has_save() or not state.owned.has(id): return
-    _close_inventory()
+    _close_garage()
     drive_requested.emit(id)
 
 func update_status(message: String, install_ready: bool = false, busy: bool = false) -> void:
@@ -806,8 +880,8 @@ func _sync_update_status() -> void:
 func _unhandled_key_input(event: InputEvent) -> void:
     if not event is InputEventKey or not event.pressed or event.echo: return
     if event.keycode != KEY_ESCAPE: return
-    if current_page=="inventory":
-        _close_inventory()
+    if current_page=="garage":
+        _close_garage()
         get_viewport().set_input_as_handled()
     elif current_page in ["settings","avatars","confirm","saves","multiplayer","profile"]:
         open_home()

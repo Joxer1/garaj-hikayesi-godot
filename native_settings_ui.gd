@@ -7,19 +7,17 @@ const NAMES := ["Görüntü","Oynanış","Ses","Kontroller","Çok Oyunculu","Dil
 const HEADINGS := ["Görüntü Ayarları","Oynanış Ayarları","Ses Ayarları","Kontrol Ayarları","Çok Oyunculu Ayarları","Dil Ayarları"]
 const ICONS := ["▣","✛","♫","⌨","♟","◎"]
 const TYPES := [["low","Düşük"],["medium","Orta"],["high","Yüksek"]]
+const RESOLUTIONS := [
+    ["auto","Otomatik"],["1280x720","1280 × 720"],["1600x900","1600 × 900"],
+    ["1920x1080","1920 × 1080"],["2560x1440","2560 × 1440"],["3840x2160","3840 × 2160"]
+]
 const FIELDS := {
     "sensitivity":[.2,3.,.1,"×"],"fov":[55,105,1,"°"],"headBobStrength":[0,100,1,"%"],
     "cameraSwayStrength":[0,100,1,"%"],"cameraSmoothing":[0,100,1,"%"],
-    "traffic":[0,100,5,"%"],"customers":[0,100,5,"%"]
+    "traffic":[0,100,5,"%"],"viewDistance":[25,100,5,"%"],"uiScale":[85,130,5,"%"]
 }
 const GAMEPLAY := [
-    ["sensitivity","Kamera hassasiyeti","range"],["fov","Kamera görüş açısı","range"],
-    ["headBob","Adım kamera hareketi","bool"],["headBobStrength","Adım hareketi şiddeti","range"],
-    ["cameraSway","Kamera ağırlık aktarımı","bool"],["cameraSwayStrength","Ağırlık aktarımı şiddeti","range"],
-    ["runCamera","Koşu kamera hareketi","bool"],["cameraSmoothing","Kamera yumuşatma","range"],
-    ["motionBlur","Motion Blur","bool"],["tutorial","Rehber görevlerini göster","bool"],
-    ["autosave","Otomatik kaydet","bool"],["damage","Araç hasarı","bool"],
-    ["economy","Ekonomi zorluğu","choice"],["traffic","NPC trafiği","range"],["customers","Müşteri yoğunluğu","range"]
+    ["economy","Ekonomi zorluğu","choice"],["traffic","NPC trafiği","range"]
 ]
 const SOUNDS := {
     "master":"Genel ses","menu":"Menü sesleri","ui":"Arayüz efektleri","game":"Oyun içi sesler",
@@ -37,10 +35,10 @@ const EDGE := Color("#343e49")
 const ACCENT := Color("#f04557")
 const OFF_SCREEN := "Bu özellik henüz Windows sürümüne bağlı değil."
 const BASE := {
-    "fullscreen":false,"fpsLimit":0,"quality":"medium",
+    "resolution":"auto","fullscreen":false,"vsync":true,"fpsLimit":0,"quality":"medium","viewDistance":100,"uiScale":110,
     "sensitivity":1.0,"fov":75,"headBob":true,"headBobStrength":68,"cameraSway":true,"cameraSwayStrength":44,
     "runCamera":true,"cameraSmoothing":25,"motionBlur":false,"tutorial":true,"autosave":true,"damage":true,
-    "economy":"normal","traffic":50,"customers":50,
+    "economy":"normal","traffic":50,
     "volume":{"master":100,"menu":65,"ui":75,"game":85,"engine":75,"mechanics":75,"ambience":65,"music":50,"npc":75},
     "controls":{"forward":"KeyW","back":"KeyS","left":"KeyA","right":"KeyD","interact":"KeyE","drive":"KeyF","brake":"Space","sprint":"ShiftLeft","inventory":"KeyI","menu":"Escape"},
     "language":"tr","multiplayer":{"publicRooms":true,"maxPlayers":8}
@@ -82,6 +80,8 @@ static func normalized(saved: Dictionary) -> Dictionary:
             out[key] = float(value)
         elif value is float and fallback is int:
             out[key] = int(value)
+    if not RESOLUTIONS.any(func(option: Array) -> bool: return option[0]==out.resolution): out.resolution="auto"
+    out.uiScale=85+clampi(roundi((int(out.uiScale)-85)/5.0),0,9)*5
     if String(out.quality) not in ["low","medium","high"]: out.quality="medium"
     if int(out.fpsLimit) not in [0,30,60,120,144]: out.fpsLimit=0
     if String(out.economy) not in ["easy","normal","hard"]: out.economy="normal"
@@ -117,10 +117,11 @@ func _style(fill: Color, border: Color = Color.TRANSPARENT, radius: int = 4) -> 
 func _button(label: String, cb: Callable, active: bool = false) -> Button:
     var b := Button.new()
     b.text=label
-    b.custom_minimum_size.y=33
+    b.custom_minimum_size.y=36
+    b.add_theme_font_size_override("font_size",16)
     b.mouse_default_cursor_shape=Control.CURSOR_POINTING_HAND
-    b.add_theme_stylebox_override("normal",_style(Color("#78141d") if active else Color("#151e28"), Color("#df575c") if active else Color("#384452")))
-    b.add_theme_stylebox_override("hover",_style(Color("#9c232d") if active else Color("#263444"),Color("#d84b51") if active else Color("#708198")))
+    b.add_theme_stylebox_override("normal",_style(Color("#78141d") if active else Color("#17191c"), Color("#df575c") if active else Color("#3c3b40")))
+    b.add_theme_stylebox_override("hover",_style(Color("#9c232d") if active else Color("#29262a"),Color("#d84b51") if active else Color("#74525a")))
     b.add_theme_stylebox_override("pressed",_style(Color("#611018"),ACCENT))
     b.add_theme_stylebox_override("disabled",_style(Color("#171d25"),Color("#343c48")))
     var outline := _style(Color.TRANSPARENT,Color("#fa8b98"))
@@ -185,7 +186,7 @@ func _assemble() -> void:
     feedback.size_flags_horizontal=Control.SIZE_EXPAND_FILL
     feedback.custom_minimum_size.y=26
     actions.add_child(feedback)
-    actions.add_child(_button("Varsayılan",_reset))
+    actions.add_child(_button("Varsayılana Döndür",_reset))
     apply_button=_button("Uygula",_apply,true)
     actions.add_child(apply_button)
     resized.connect(_responsive)
@@ -210,19 +211,23 @@ func _draw() -> void:
     for i in range(NAMES.size()):
         var button := _button(ICONS[i]+"   "+NAMES[i],_switch.bind(i),i==current)
         button.alignment=HORIZONTAL_ALIGNMENT_LEFT
-        button.add_theme_font_size_override("font_size",15)
+        button.add_theme_font_size_override("font_size",16)
         nav.add_child(button)
-    body.add_child(_label(HEADINGS[current],19,Color.WHITE))
+    body.add_child(_label(HEADINGS[current],21,Color.WHITE))
     match current:
         0:
-            _choice("quality","Grafik kalitesi",TYPES,"Çözünürlüğü, dokuları, gölgeleri ve yansımaları birlikte ayarlar.")
-            _toggle("fullscreen","Tam ekran")
+            _choice("resolution","Çözünürlük",RESOLUTIONS)
+            _choice("fullscreen","Ekran modu",[[false,"Pencereli"],[true,"Tam ekran"]])
+            _toggle("vsync","V-Sync")
             _choice("fpsLimit","FPS limiti",[[0,"Sınırsız"],[30,"30"],[60,"60"],[120,"120"],[144,"144"]])
+            _choice("quality","Grafik kalitesi",TYPES)
+            _range("viewDistance","Görüş mesafesi",FIELDS.viewDistance)
+            _range("uiScale","Arayüz ölçeği",FIELDS.uiScale)
         1:
             for spec in GAMEPLAY:
                 var key: String=spec[0]
                 var title: String=spec[1]
-                var supported := key not in ["motionBlur","damage","traffic","customers"]
+                var supported := true
                 var note := "" if supported else OFF_SCREEN
                 match spec[2]:
                     "choice": _choice(key,title,[["easy","Kolay"],["normal","Normal"],["hard","Zor"]],note,supported)
@@ -252,12 +257,12 @@ func _enabled(key: String, default: bool) -> bool:
 func _field(title: String, note: String, enabled: bool) -> HBoxContainer:
     var h := HBoxContainer.new()
     h.add_theme_constant_override("separation",8)
-    h.custom_minimum_size.y=30
+    h.custom_minimum_size.y=32
     body.add_child(h)
     var desc := VBoxContainer.new()
     desc.add_theme_constant_override("separation",2)
     desc.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-    desc.add_child(_label(title,15,NORMAL if enabled else MUTED))
+    desc.add_child(_label(title,16,NORMAL if enabled else MUTED))
     if not note.is_empty(): desc.add_child(_label(note,12,QUIET))
     h.add_child(desc)
     var line := HSeparator.new()
@@ -278,12 +283,14 @@ func _choice(key: String, label: String, options: Array, note: String = "", supp
     var enabled := _enabled(key,supported)
     var field := _field(label,note,enabled)
     var choose := OptionButton.new()
-    choose.custom_minimum_size=Vector2(146,29)
+    choose.custom_minimum_size=Vector2(152,32)
+    choose.add_theme_font_size_override("font_size",16)
+    choose.get_popup().add_theme_font_size_override("font_size",16)
     choose.clip_text=true
     choose.size_flags_vertical=Control.SIZE_SHRINK_CENTER
     choose.disabled=not enabled
-    choose.add_theme_stylebox_override("normal",_style(Color("#16202b"),Color("#48596d")))
-    choose.add_theme_stylebox_override("hover",_style(Color("#283647"),Color("#7186a1")))
+    choose.add_theme_stylebox_override("normal",_style(Color("#17191c"),Color("#48434a")))
+    choose.add_theme_stylebox_override("hover",_style(Color("#29262a"),Color("#74525a")))
     choose.add_theme_stylebox_override("pressed",_style(Color("#161a24"),ACCENT))
     choose.add_theme_stylebox_override("disabled",_style(Color("#1b212b"),Color("#343b44")))
     for option in options: choose.add_item(String(option[1]))
@@ -337,7 +344,7 @@ func _range(key: String, label: String, spec: Array, note: String = "", supporte
     slider.add_theme_stylebox_override("slider",_style(Color("#354455"),Color("#354455")))
     slider.add_theme_stylebox_override("grabber_area",_style(ACCENT,ACCENT))
     slider.add_theme_stylebox_override("grabber_area_highlight",_style(Color("#ff6776"),ACCENT))
-    var number := _label(_range_label(slider.value,spec),13)
+    var number := _label(_range_label(slider.value,spec),14)
     number.custom_minimum_size.x=38
     number.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
     number.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
@@ -357,8 +364,8 @@ func _binding(action: String) -> void:
     b.text=_friendly(draft.controls[action])
     b.custom_minimum_size=Vector2(146,30)
     b.size_flags_vertical=Control.SIZE_SHRINK_CENTER
-    b.add_theme_stylebox_override("normal",_style(Color("#16202b"),Color("#48596d")))
-    b.add_theme_stylebox_override("hover",_style(Color("#283647"),Color("#7186a1")))
+    b.add_theme_stylebox_override("normal",_style(Color("#17191c"),Color("#48434a")))
+    b.add_theme_stylebox_override("hover",_style(Color("#29262a"),Color("#74525a")))
     b.add_theme_stylebox_override("pressed",_style(Color("#161a24"),ACCENT))
     b.pressed.connect(func():
         _cancel_capture()

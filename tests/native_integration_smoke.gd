@@ -24,8 +24,8 @@ func _run() -> void:
     assert(not root.disable_3d and shell.is_game_active())
     assert(is_equal_approx(game.player.position.x,2.25))
     game.link("inventory")
-    assert(shell.current_page == "inventory" and root.disable_3d)
-    shell.call("_close_inventory")
+    assert(shell.current_page == "garage" and root.disable_3d)
+    shell.call("_close_garage")
     assert(not root.disable_3d)
     shell.update_requested.emit()
     await process_frame

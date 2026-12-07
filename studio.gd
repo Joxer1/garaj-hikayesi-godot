@@ -125,6 +125,15 @@ var office_busy_until := 0
 var native_shell: CanvasLayer
 var native_initializing := false
 var scene_prepared := false
+var native_lan: Node
+var native_office: CanvasLayer
+var native_lan_playing := false
+var traffic_density := 50
+var traffic_next := 5.0
+var traffic_clock := 0.0
+var traffic_cars: Array[Node3D] = []
+var traffic_round := 0
+
 
 func _ready() -> void:
     Engine.max_fps = 0 # The browser refresh cadence remains in charge on Web.
@@ -138,6 +147,19 @@ func _ready() -> void:
         native_shell = shell_script.new() as CanvasLayer
         get_viewport().disable_3d = true
         add_child(native_shell)
+        var lan_script := load("res://native_lan.gd") as Script
+        if lan_script != null:
+            native_lan=lan_script.new()
+            add_child(native_lan)
+            native_shell.lan=native_lan
+            native_lan.match_started.connect(native_start_lan)
+            native_lan.roster_updated.connect(func(room:Dictionary,uid:String):
+                if native_lan_playing and scene_prepared: sync_room(room,uid)
+            )
+            native_lan.pose_received.connect(func(pose:Dictionary):
+                if native_lan_playing and scene_prepared: read_peer(pose)
+            )
+            native_lan.disconnected.connect(native_close_lan)
         native_shell.start_requested.connect(native_start)
         native_shell.resume_requested.connect(native_resume)
         native_shell.menu_requested.connect(native_return_home)
@@ -161,6 +183,7 @@ func _ready() -> void:
 
 func native_start(data: Dictionary, reset: bool) -> void:
     if native_initializing: return
+    if is_instance_valid(native_lan) and native_lan.active(): native_lan.leave()
     if not scene_prepared:
         native_initializing = true
         await build_playable_scene()
@@ -168,6 +191,7 @@ func native_start(data: Dictionary, reset: bool) -> void:
         reset = true
     if reset:
         apply_message({"type":"play","state":data,"reset":true})
+        apply_office_decor(data.get("office",{}).get("decor",{}))
     apply_game_settings(native_shell.engine_settings())
     native_resume()
     native_shell.finish_transition()
@@ -181,27 +205,98 @@ func native_resume() -> void:
         Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func native_save_snapshot() -> void:
-    if scene_prepared and player_started:
+    if scene_prepared and player_started and not native_lan_playing:
         native_shell.save_snapshot(save_state())
 
 func native_return_home() -> void:
     if not scene_prepared: return
+    if native_lan_playing and is_instance_valid(native_lan):
+        native_lan.leave()
+        return
     native_save_snapshot()
     apply_message({"type":"pause"})
     play_controls.hide()
     get_viewport().disable_3d = true
     native_shell.open_home()
 
+func native_start_lan(room:Dictionary,uid:String) -> void:
+    if native_initializing: return
+    native_shell.show_loading()
+    native_lan_playing=true
+    if not scene_prepared:
+        native_initializing=true
+        await build_playable_scene()
+        native_initializing=false
+    if not native_lan.in_match():
+        native_lan_playing=false
+        native_shell.open_multiplayer()
+        return
+    var seat:=maxi(0,room.get("members",[]).find_custom(func(m): return String(m.id)==uid))
+    var avatar:=int(native_shell.state.get("avatar",posmod(seat,4)))
+    var spawn:={"avatar":avatar,"x":-2.8+posmod(seat,4)*1.2,"z":2.8-float(seat/4.0)*1.6,"yaw":0.0,"pitch":0.0,"owned":[]}
+    for car in traffic_cars: car.hide()
+    apply_message({"type":"play","state":spawn,"reset":true,"multiplayer":true})
+    sync_room(room,uid)
+    apply_game_settings(native_shell.engine_settings())
+    native_resume()
+    native_shell.finish_transition()
+
+func native_close_lan() -> void:
+    if not native_lan_playing: return
+    native_lan_playing=false
+    game_online=false
+    native_shell.running_slot=""
+    if scene_prepared:
+        sync_room(null,"")
+        apply_message({"type":"pause"})
+        play_controls.hide()
+    get_viewport().disable_3d=true
+    native_shell.open_multiplayer()
+
+func native_enter_office() -> void:
+    if is_instance_valid(native_office) or office_active: return
+    focus_office()
+
+func native_open_office() -> void:
+    if is_instance_valid(native_office) or not office_active: return
+    var office_script:=load("res://native_office.gd") as Script
+    if office_script==null:
+        leave_office()
+        return
+    native_office=office_script.new() as CanvasLayer
+    add_child(native_office)
+    native_office.closed.connect(native_leave_office)
+    if is_instance_valid(native_shell.return_button): native_shell.return_button.hide()
+    native_office.open(native_shell.office_payload(),{
+        "get_state":native_shell.office_payload,
+        "trade":native_shell.office_trade,
+        "store_office":native_shell.store_office,
+        "purchase_decor":func(key:String,value:String,cost:int) -> bool:
+            var ok:bool=native_shell.office_decor(key,value,cost)
+            if ok: apply_office_decor(native_shell.state.get("office",{}).get("decor",{}))
+            return ok
+    })
+    get_viewport().disable_3d=true
+
+func native_leave_office() -> void:
+    if is_instance_valid(native_office):
+        var previous:=native_office
+        native_office=null
+        previous.queue_free()
+    leave_office()
+    if is_instance_valid(native_shell.return_button): native_shell.return_button.show()
+    native_resume()
+
 func build_playable_scene() -> void:
     var split_load := managed or is_instance_valid(native_shell)
     if managed:
         RenderingServer.render_loop_enabled = false
     if split_load:
-        RenderingServer.render_loop_enabled = false
         await get_tree().process_frame
     build_lighting()
     if split_load: await get_tree().process_frame
     await build_room()
+    if is_instance_valid(native_shell): build_native_landscape()
     if split_load: await get_tree().process_frame
     setup_walkway()
     setup_camera()
@@ -292,8 +387,14 @@ func build_lighting() -> void:
     hdr = Environment.new()
     hdr.background_mode = Environment.BG_SKY
     gallery_sky = ShaderMaterial.new()
-    gallery_sky.shader = preload("res://gallery_golden_sky.gdshader")
-    gallery_sky.set_shader_parameter("panorama",preload("res://assets/GalleryKloppenheim06.hdr"))
+    if is_instance_valid(native_shell) and ResourceLoader.exists("res://native_sky.gdshader"):
+        gallery_sky.shader=load("res://native_sky.gdshader")
+        var cloud_path:="res://native_ui/native-sky-cloud-mask.png"
+        if ResourceLoader.exists(cloud_path):
+            gallery_sky.set_shader_parameter("cloud_mask",load(cloud_path))
+    else:
+        gallery_sky.shader = preload("res://gallery_golden_sky.gdshader")
+        gallery_sky.set_shader_parameter("panorama",preload("res://assets/GalleryKloppenheim06.hdr"))
     var sky := Sky.new()
     sky.sky_material = gallery_sky
     sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
@@ -692,8 +793,13 @@ func setup_office_props() -> void:
 
 func wants_office() -> bool:
     if not current_driver_car.is_empty() or not is_instance_valid(player): return false
-    var adjacent := Vector2(player.position.x-OFFICE_BASE.x,player.position.z+3.22).length() < 1.55
-    if not adjacent: return false
+    var near_desk := Vector2(player.position.x-OFFICE_BASE.x,player.position.z+3.22).length()
+    if is_instance_valid(native_shell):
+        if near_desk>1.75: return false
+        var distance_to_screen:=Vector2(player.position.x-OFFICE_SCREEN.x,player.position.z-OFFICE_SCREEN.z).length()
+        if distance_to_screen<1.32: return true
+        return -view.global_transform.basis.z.dot((OFFICE_SCREEN-view.global_position).normalized()) > .22
+    if near_desk >= 1.55: return false
     var to_screen := (OFFICE_SCREEN-view.global_position).normalized()
     return -view.global_transform.basis.z.dot(to_screen) > .42
 
@@ -814,8 +920,11 @@ func set_lighting_period(daylight: bool) -> void:
         sky_light_key = key
         gallery_sky.set_shader_parameter("daytime",warm)
         var direction := sun.transform.basis.z.normalized()
-        var sun_uv := Vector2(fposmod(atan2(direction.x,-direction.z),TAU)/TAU,acos(clampf(direction.y,-1.0,1.0))/PI)
-        gallery_sky.set_shader_parameter("sun_uv",sun_uv)
+        if is_instance_valid(native_shell):
+            gallery_sky.set_shader_parameter("sun_dir",direction)
+        else:
+            var sun_uv := Vector2(fposmod(atan2(direction.x,-direction.z),TAU)/TAU,acos(clampf(direction.y,-1.0,1.0))/PI)
+            gallery_sky.set_shader_parameter("sun_uv",sun_uv)
         gallery_sky.set_shader_parameter("sun_strength",outdoor_sun_level)
     if is_instance_valid(light_button):
         light_button.text = "Işık: sabah" if warm else "Işık: akşam"
@@ -985,12 +1094,21 @@ func _process(delta: float) -> void:
             office_hint.visible = office_area_near and play_controls.visible
             if office_area_near:
                 office_hint.text = ("İncele" if is_mobile else "E")+"  ·  Galeri OS" if office_user.is_empty() and Time.get_ticks_msec() > office_busy_until else "Bilgisayar kullanılıyor"
+    if is_instance_valid(native_shell) and player_started and not game_pause and not choosing:
+        play_time+=delta
+        tick_native_traffic(delta)
+        if native_lan_playing:
+            render_peers(delta)
+            save_timer+=delta
+            if save_timer>=.085:
+                save_timer=0.0
+                native_lan.send_pose(pose_data())
     if choosing or game_pause or not show_tutorial:
         return
     if is_mobile:
         compact.text = "Sol taraf: yürü  ·  Sağ taraf: bak"
     elif Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-        compact.text = "WASD: yürü  ·  Esc: fareyi bırak"
+        compact.text = "WASD: yürü  ·  Esc: Menü" if is_instance_valid(native_shell) else "WASD: yürü  ·  Esc: fareyi bırak"
     else:
         compact.text = "Yürümek için WASD  ·  Etrafa bakmak için sahneye tıkla"
 
@@ -1431,6 +1549,69 @@ func picker_input(event: InputEvent) -> void:
             KEY_4: select_avatar(3)
             KEY_ENTER, KEY_KP_ENTER: finish_character_picker()
 
+func build_native_landscape() -> void:
+    # Solid game geometry replaces the old panoramic fake terrain.
+    var dirt:=simple(Color("#625846"),.99,0.0)
+    box("Dış arazi",Vector3(-8,-.27,-3),Vector3(220,.26,220),dirt)
+    var road:=orm("DrainIron",Vector3(.8,7.0,1),.17,Color("#373638"))
+    road.metallic=0.0
+    road.roughness=.94
+    box("Galeri önündeki asfalt",Vector3(-11.5,-.10,0),Vector3(5.6,.12,158),road)
+    var paint:=simple(Color("#b5a67b"),.96)
+    for z in range(-32,37,8):
+        box("Yol şeridi",Vector3(-11.5,-.036,float(z)),Vector3(.096,.008,2.9),paint)
+    var hills:=SurfaceTool.new()
+    hills.begin(Mesh.PRIMITIVE_TRIANGLES)
+    for n in range(3):
+        for k in range(12):
+            var z0:=-115.0+float(k)*18.0
+            var z1:=z0+18.0
+            var inner:=-31.0-float(n)*22.0
+            var a:=Vector3(inner,-.14,z0)
+            var b:=Vector3(inner,-.14,z1)
+            var c:=Vector3(inner-14.0,4.0+sin(float(k)*1.07+float(n))*3.1+float(n)*1.2,z0)
+            var d:=Vector3(inner-14.0,4.0+sin(float(k+1)*1.07+float(n))*3.1+float(n)*1.2,z1)
+            var e:=Vector3(inner-22.0,-.14,z0)
+            var f:=Vector3(inner-22.0,-.14,z1)
+            for v in [a,b,c,c,b,d,c,d,e,e,d,f]: hills.add_vertex(v)
+    hills.generate_normals()
+    var ridge:=MeshInstance3D.new()
+    ridge.name="Gerçek dış arazi sırtları"
+    ridge.mesh=hills.commit()
+    var gravel:=simple(Color("#6a6757"),1.0)
+    gravel.cull_mode=BaseMaterial3D.CULL_DISABLED
+    ridge.material_override=gravel
+    ridge.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    add_child(ridge)
+
+func tick_native_traffic(delta:float) -> void:
+    if traffic_density<=0 or native_lan_playing or not is_instance_valid(display_catalog): return
+    traffic_clock+=delta
+    for car in traffic_cars:
+        if not car.visible: continue
+        var direction:=float(car.get_meta("direction",1.0))
+        car.position.z+=delta*direction*7.8
+        if absf(car.position.z)>43.0: car.hide()
+    if traffic_clock<traffic_next: return
+    traffic_next=traffic_clock+lerpf(41.0,9.0,float(traffic_density)/100.0)
+    var car:Node3D=null
+    for candidate in traffic_cars:
+        if not candidate.visible: car=candidate;break
+    if not is_instance_valid(car) and traffic_cars.size()<2:
+        car=display_catalog.spawn(posmod(traffic_round,3),Vector3.ZERO) as Node3D
+        if car==null: return
+        traffic_cars.append(car)
+        for mesh:MeshInstance3D in car.find_children("*","MeshInstance3D",true,false):
+            mesh.layers=2
+            mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    if not is_instance_valid(car): return
+    traffic_round+=1
+    var sign_:=1.0 if traffic_round%2==0 else -1.0
+    car.set_meta("direction",sign_)
+    car.position=Vector3(-11.5+1.34*sign_,-.04,-42.0*sign_)
+    car.rotation.y=0.0 if sign_>0.0 else PI
+    car.show()
+
 func setup_display_cars() -> void:
     var script := load("res://car_display.gd") as Script if ResourceLoader.exists("res://car_display.gd") else null
     if script == null:
@@ -1490,12 +1671,18 @@ func link(type: String, payload: Dictionary = {}) -> void:
         JavaScriptBridge.eval("window.garajSend("+JSON.stringify(payload)+")")
     elif is_instance_valid(native_shell) and scene_prepared:
         match type:
-            "inspect","inventory","office-request":
+            "inspect","inventory":
+                if native_lan_playing: return
                 apply_message({"type":"pause"})
                 play_controls.hide()
                 get_viewport().disable_3d = true
-                native_shell.open_inventory(String(payload.get("car_id","")))
-            "drive-request": start_drive(String(payload.get("car_id","")))
+                native_shell.open_my_cars(String(payload.get("car_id","")))
+            "office-request":
+                if not native_lan_playing: native_enter_office()
+            "office-focused":
+                native_open_office()
+            "drive-request":
+                if not native_lan_playing: start_drive(String(payload.get("car_id","")))
             "save": native_save_snapshot()
 
 func poll_link() -> void:
@@ -1598,6 +1785,10 @@ func apply_game_settings(s: Dictionary) -> void:
     Engine.max_fps = clampi(int(s.get("fpsLimit",0)),0,144)
     max_view = clampf(float(s.get("viewDistance",80)),25,100)
     view.far = max_view
+    if is_instance_valid(native_shell):
+        traffic_density=clampi(int(s.get("traffic",50)),0,100)
+        if traffic_density==0:
+            for traffic_car in traffic_cars: traffic_car.hide()
     shadow_quality = String(s.get("shadowQuality","medium"))
     shadow_reach = clampf(float(s.get("shadowDistance",22)),8.0,38.0)
     dynamic_shadows = bool(s.get("dynamicShadows",false))
@@ -1638,7 +1829,8 @@ func inspect_nearest() -> void:
         link("office-request",{"pose":pose_data()})
         return
     var id := nearest_car()
-    if id.is_empty(): link("inventory")
+    if id.is_empty():
+        if not is_instance_valid(native_shell): link("inventory")
     else: link("inspect",{"car_id":id})
 
 func request_drive() -> void:
