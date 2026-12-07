@@ -212,3 +212,6 @@ body{letter-spacing:.016em}
 .avatar-stage .avatar-auto[aria-pressed=true]{border-color:#d95f67;background:#401922eb}
 .avatar-stage:not(.model-ready) canvas{visibility:hidden}
 @media(max-width:760px){.avatar-stage .avatar-auto{top:.65rem;right:.63rem;font-size:.63rem;padding:.25rem .38rem}}
+
+/* Keep the mounted game at full viewport size while its menu is open. */
+#game-frame.shell-parked{visibility:hidden;pointer-events:none}

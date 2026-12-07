@@ -14,14 +14,15 @@ const catalog=[
  {id:'coupe',name:'Grand Tour Coupé',price:13200,resale:11300},
  {id:'utility',name:'Trail Utility',price:9600,resale:8200}
 ];
-let state={owned:[],money:25000,sales:0,play_seconds:0,avatar:0}, slot=null, ready=false, playing=false, currentRoom=null, everPlayed=false, avatarRequest=null, guestName='';
+let state={owned:[],money:25000,sales:0,play_seconds:0,avatar:0}, slot=null, ready=false, playing=false, currentRoom=null, avatarRequest=null, guestName='';
 let lastMembers=null, pending=[], loading=false, launchWatch=0, launchArgs=null;
-let pickerDispose=null;
+let pickerDispose=null, parked=null, sentSettings='';
 const cover=$('#launch-cover');
 const portraits=['deniz','emir','selin','aras'];
 function resetFrame(){
  clearInterval(launchWatch);
- ready=false;loading=false;pending=[];frame.hidden=true;
+ ready=false;loading=false;pending=[];parked=null;sentSettings='';frame.hidden=true;
+ frame.classList.remove('shell-parked');
  if(frame.hasAttribute('src')) frame.removeAttribute('src');
  document.body.classList.remove('game-ready','starting','launch-error');
  cover.hidden=true;
@@ -122,17 +123,44 @@ function panel(name,mode='normal'){
  rooms?.hide();content.replaceChildren();title.textContent=name;view.hidden=false;main.hidden=true;
  title.focus({preventScroll:true});
 }
-function home(){
+function home({discard=false}={}){
  if(pickerDispose)pickerDispose();
  if(office||officeRequest) releaseOffice();
- if(ready&&playing && !currentRoom && !avatarRequest) manualSave(false);
+ if(ready&&playing&&!currentRoom&&!avatarRequest&&settings().autosave)manualSave(false);
  avatarRequest=null;launchArgs=null;
- resetFrame();setPlaying(false);document.body.classList.remove('in-panel');
+ if(discard||loading)resetFrame();
+ else if(ready&&playing){
+   parked={saveId:slot?.id??null,roomId:currentRoom?.id??null};
+   post('pause');
+   if(!currentRoom)post('shell-park');
+   frame.classList.add('shell-parked');
+   document.body.classList.remove('game-ready');
+ }
+ setPlaying(false);document.body.classList.remove('in-panel');
  rooms?.hide();view.hidden=true;main.hidden=false;showProfile();
+}
+function wakeFrame(){
+ if(!parked)return;
+ parked=null;
+ post('shell-wake');
+ frame.classList.remove('shell-parked');
+ document.body.classList.add('game-ready');
+}
+function continueGame(){
+ if(ready&&parked&&parked.saveId===(slot?.id??null)&&parked.roomId===(currentRoom?.id??null)){
+   wakeFrame();
+   view.hidden=true;main.hidden=true;rooms?.hide();setPlaying(true);
+   applySettings(settings());
+   post('resume');
+ }else if(getLatestSave())resumeSave(getLatestSave());
+ else createGame();
 }
 function applySettings(s) {
  setAudioVolumes(s.volume);
- post('settings',{settings:s});
+ if(ready&&!parked){
+   const signature=JSON.stringify(s);
+   if(signature!==sentSettings){post('settings',{settings:s});sentSettings=signature;}
+ }
  document.documentElement.lang=s.language==='en'?'en':'tr';
  const english={continue:'Continue',new:'New Game',multiplayer:'Multiplayer',load:'Load Game',settings:'Settings',exit:'Exit'};
  const turkish={continue:'Oyuna Devam Et',new:'Yeni Oyun',multiplayer:'Çok Oyunculu',load:'Kayıt Yükle',settings:'Ayarlar',exit:'Çıkış'};
@@ -209,7 +237,8 @@ function pickAvatar(initial,confirm){
 }
 function enter(initial,reset=false){
  if(pickerDispose)pickerDispose();
- state={...initial};everPlayed=true;launchArgs={initial,reset};
+ if(parked)wakeFrame();
+ state={...initial};launchArgs={initial,reset};
  view.hidden=true;main.hidden=true;rooms?.hide();setPlaying(true);
  if(!ready){bootFrame();}
  post('play',{state,reset,multiplayer:Boolean(currentRoom)});
@@ -368,7 +397,7 @@ const rooms=initRooms(roomsPane,{
    post('online-event',{event,user_id:session.value?.id});
    if(event.type==='inspect'&&event.user_id!==session.value?.id)status('Bir oyuncu '+event.car.name+' inceliyor.');
  },
- onLeave:()=>{currentRoom=null;lastMembers=null;slot=null;post('room',{room:null});home();},
+ onLeave:()=>{currentRoom=null;lastMembers=null;slot=null;post('room',{room:null});home({discard:true});},
  onError:e=>status(String(e),true)
 });
 function openRooms(){panel('Çok Oyunculu');content.append(roomsPane);rooms.show();}
@@ -406,14 +435,14 @@ document.addEventListener('click',e=>{
  if(!target)return;
  switch(target.dataset.route){
    case 'home':home();break;
-   case 'continue':if(everPlayed&&currentRoom?.started){enter(state,true);}else if(getLatestSave()) resumeSave(getLatestSave());else createGame();break;
+   case 'continue':continueGame();break;
    case 'new':createGame();break;
    case 'load':renderLoad();break;
    case 'multiplayer':requestRooms();break;
    case 'settings':panel('Ayarlar');renderSettings(content,{applySettings:s=>{applySettings(s);playCue('apply')},previewAudio:setAudioVolumes,back:home,supportedSettings:k=>!['volume.npc','volume.music','volume.engine','volume.mechanics'].includes(k)&&(enabledSettings.includes(k)||enabledSettings.includes(k.split('.')[0]))});break;
    case 'exit':modal('Oturumu kapat',d=>{
      d.append(el('p','Tek oyunculu ilerlemen otomatik kayıt açıksa kaydedilir. Tarayıcı sekmesini sen kapatabilirsin.'));
-     d.append(action('Vazgeç',()=>d.close()),action('Oturumu kapat',()=>{if(settings().autosave)manualSave(false);d.close();home();setAudioMode('silent');status('Oturum durduruldu.');},true));
+     d.append(action('Vazgeç',()=>d.close()),action('Oturumu kapat',()=>{if(settings().autosave)manualSave(false);d.close();home({discard:true});setAudioMode('silent');status('Oturum durduruldu.');},true));
    });break;
  }
 });
