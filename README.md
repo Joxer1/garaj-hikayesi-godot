@@ -25,7 +25,7 @@
 
 
 ## 0.2.0 · Üst kalite örneği
-Godot Compatibility / WebGL 2: masaüstünde varsayılan Üst kalite, dokunmatik tarayıcıda Hafif kalite. Üst kalite ekran alanında kenar yumuşatma ve lamba parlaması ekler; WebGL temas gölgeleri hafif yüzey izleriyle uygulanır; her iki modda küp yansıma ve PBR çalışır. Bu bir görsel karşılaştırma sahnesidir, araç ve NPC içermez.
+Godot Compatibility / WebGL 2: masaüstünde varsayılan Üst kalite, dokunmatik tarayıcıda Hafif kalite. Üst kalite lamba parlaması ve ek dolgu ışığı ekler; WebGL temas gölgeleri hafif yüzey izleriyle uygulanır; her iki modda küp yansıma ve PBR çalışır. Bu bir görsel karşılaştırma sahnesidir, araç ve NPC içermez.
 - [Mid Century Lounge Chair](https://polyhaven.com/a/mid_century_lounge_chair), [Calathea Orbifolia 01](https://polyhaven.com/a/calathea_orbifolia_01), [Metal Tool Chest](https://polyhaven.com/a/metal_tool_chest), [Wall Clock](https://polyhaven.com/a/wall_clock): Poly Haven, CC0; 512–1024 piksel ile paketlenen GLB.
 - [Cobblestone Floor 02](https://polyhaven.com/a/cobblestone_floor_02): Poly Haven, CC0; avlu taşının renk, normal ve ORM haritası.
 - Godot Shaders Library mağaza aracı olarak incelendi. Tarayıcı derlemesine editör eklentisi veya yeniden dağıtma hakkı belirsiz paket eklenmedi.

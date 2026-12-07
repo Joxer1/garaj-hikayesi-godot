@@ -375,7 +375,6 @@ func apply_quality(on: bool) -> void:
     mirror.intensity = 0.88 if on else 0.66
     var vp := get_viewport()
     vp.msaa_3d = Viewport.MSAA_DISABLED
-    vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if on else Viewport.SCREEN_SPACE_AA_DISABLED
     quality_button.text = "Kalite: üst" if on else "Kalite: hafif"
 
 func setup_interface() -> void:
