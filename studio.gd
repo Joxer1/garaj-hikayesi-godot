@@ -92,9 +92,9 @@ func build_lighting() -> void:
 
     sun = DirectionalLight3D.new()
     sun.name = "Akşam güneşi"
-    sun.rotation_degrees = Vector3(-24, 68, 0)
+    sun.rotation_degrees = Vector3(-23, -66, 0)
     sun.light_color = Color("#ffbf79")
-    sun.light_energy = 1.85
+    sun.light_energy = 1.42
     sun.shadow_enabled = true
     sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
     sun.directional_shadow_max_distance = 30.0
@@ -117,8 +117,8 @@ func build_lighting() -> void:
     mirror.size = Vector3(12.5, 4.4, 11.8)
     mirror.box_projection = true
     mirror.interior = true
-    mirror.intensity = 0.86
-    mirror.enable_shadows = true
+    mirror.intensity = 0.69
+    mirror.enable_shadows = false
     mirror.update_mode = ReflectionProbe.UPDATE_ONCE
     add_child(mirror)
 
@@ -146,7 +146,7 @@ func build_room() -> void:
     var accent := simple(Color("#c08d47"),0.52,0.23)
 
     box("Zemin beton",Vector3(0,-0.1,0),Vector3(12.1,0.2,11.25),concrete,false)
-    box("Dış zemin",Vector3(-1,-0.17,-12.6),Vector3(31.0,0.2,14.9),simple(Color("#78715a")),false)
+    box("Dış zemin",Vector3(-1,-0.17,-12.6),Vector3(31.0,0.2,14.9),simple(Color("#514e43")),false)
     box("Tavan kaplaması",Vector3(0,3.84,0),Vector3(12.4,0.16,11.5),ceiling)
     for i in range(5):
         box("Tavan kiriş",Vector3(0,3.64,-5.05+i*2.50),Vector3(12.25,0.20,0.20),dark)
@@ -254,7 +254,14 @@ func setup_camera() -> void:
     view.far = 75.0
     view.fov = 62.0
     add_child(view)
+    adjust_camera_fov()
+    get_viewport().size_changed.connect(adjust_camera_fov)
     set_angle(0)
+
+func adjust_camera_fov() -> void:
+    var area := get_viewport().get_visible_rect().size
+    if area.y > 1.0:
+        view.fov = lerpf(92.0,62.0,clampf((area.x/area.y-0.45)/0.85,0.0,1.0))
 
 func set_angle(index: int) -> void:
     angle = index
