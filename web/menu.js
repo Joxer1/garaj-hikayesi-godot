@@ -7,7 +7,7 @@ const $=s=>document.querySelector(s);
 const frame=$('#game-frame'), view=$('#view-panel'), content=$('#view-content'), title=$('#view-title');
 const describe=$('#menu-status'), main=$('#main-menu');
 const roomsPane=document.createElement('div');
-const enabledSettings=['headBob','headBobStrength','cameraSway','cameraSwayStrength','runCamera','cameraSmoothing','resolution','fullscreen','fpsLimit','quality','viewDistance','shadowQuality','textureQuality','sensitivity','fov','tutorial','autosave','economy','volume','controls','multiplayer.publicRooms','multiplayer.maxPlayers','language'];
+const enabledSettings=['headBob','headBobStrength','cameraSway','cameraSwayStrength','runCamera','cameraSmoothing','resolution','fullscreen','fpsLimit','quality','viewDistance','shadowQuality','textureQuality','lightingPeriod','sensitivity','fov','tutorial','autosave','economy','volume','controls','multiplayer.publicRooms','multiplayer.maxPlayers','language'];
 const names=['Deniz','Emir','Selin','Aras'];
 const catalog=[
  {id:'city',name:'City Compact',price:7200,resale:6000},
@@ -16,6 +16,7 @@ const catalog=[
 ];
 let state={owned:[],money:25000,sales:0,play_seconds:0,avatar:0}, slot=null, ready=false, playing=false, currentRoom=null, everPlayed=false, avatarRequest=null, guestName='';
 let lastMembers=null, pending=[], loading=false, launchWatch=0, launchArgs=null;
+let pickerDispose=null;
 const cover=$('#launch-cover');
 const portraits=['deniz','emir','selin','aras'];
 function resetFrame(){
@@ -114,6 +115,7 @@ function promptName(next,always=false) {
  });
 }
 function panel(name,mode='normal'){
+ if(mode!=='picker'&&pickerDispose)pickerDispose();
  if(mode!=='picker') document.body.classList.remove('picking');
  view.dataset.screen=mode!=='normal'?mode:(name==='Ayarlar'?'settings':name==='Çok Oyunculu'?'rooms':name==='Kayıt Yükle'?'saves':'default');
  document.body.classList.add('in-panel');
@@ -121,6 +123,7 @@ function panel(name,mode='normal'){
  title.focus({preventScroll:true});
 }
 function home(){
+ if(pickerDispose)pickerDispose();
  if(office||officeRequest) releaseOffice();
  if(ready&&playing && !currentRoom && !avatarRequest) manualSave(false);
  avatarRequest=null;launchArgs=null;
@@ -151,22 +154,50 @@ function createGame(name='Yeni Galeri') {
  });
 }
 function pickAvatar(initial,confirm){
+ if(pickerDispose)pickerDispose();
  setPlaying(false);panel('Karakter Seçimi','picker');document.body.classList.add('picking');
- let selected=Math.max(0,Math.min(3,Number(initial?.avatar)||0));
+ let selected=Math.max(0,Math.min(3,Number(initial?.avatar)||0)), viewer=null, alive=true;
  avatarRequest=confirm;
  const desc=el('p','Galeriye girmeden önce karakterini seç.','picker-description');
  const buttons=el('div',null,'avatar-options');
+ const stage=el('aside',null,'avatar-stage');stage.setAttribute('aria-label','Seçilen karakterin önizlemesi');
+ const stand=el('div',null,'avatar-stand'), canvasWrap=el('div',null,'avatar-canvas'),fallback=el('img',null,'avatar-stage-fallback');
+ fallback.alt='';fallback.decoding='async';
+ const note=el('p','360°  ·  Sürükleyerek döndür','avatar-gesture'), title=el('strong',null,'avatar-stage-name');
+ const marker=el('span','SEÇİLEN KARAKTER','avatar-stage-marker'), tag=el('div',null,'avatar-stage-tag');tag.append(marker,title);
+ stage.append(stand,fallback,canvasWrap,tag,note);
+ document.body.append(stage); // Separate, motion-free menu layout when the picker is not visible.
  const previews=names.map((name,index)=>{
-   const button=action('',()=>choose(index));
-   const img=el('img');img.alt='';img.decoding='async';img.src='avatar-'+portraits[index]+'.webp';
+   const button=action('',()=>choose(index));const img=el('img');img.alt='';img.decoding='async';img.src='avatar-'+portraits[index]+'.webp';
    const label=el('span',name);button.append(img,label);return button;
  });
- const start=action('Galeriye gir',()=>{if(!avatarRequest)return;const run=avatarRequest;avatarRequest=null;run(selected)},true);
- function choose(i){selected=i;for(let k=0;k<4;k++)previews[k].setAttribute('aria-pressed',String(k===i));}
+ const dispose=()=>{
+   if(!alive)return;
+   alive=false;viewer?.destroy();stage.remove();
+   if(pickerDispose===dispose)pickerDispose=null;
+ };
+ pickerDispose=dispose;
+ const start=action('Galeriye gir',()=>{if(!avatarRequest)return;const run=avatarRequest;avatarRequest=null;dispose();run(selected)},true);
+ const modelUrl=()=>new URL('turn-'+portraits[selected]+'.glb',location.href).href;
+ function choose(i){selected=i;title.textContent=names[i];fallback.src='avatar-'+portraits[i]+'.webp';
+   for(let k=0;k<4;k++)previews[k].setAttribute('aria-pressed',String(k===i));
+   viewer?.select(modelUrl());
+ }
  const footer=el('div',null,'picker-footer');footer.append(start);
  buttons.append(...previews);content.append(desc,buttons,footer);choose(selected);
+ import('./avatar-preview.js').then(({mountAvatarSpinner})=>{
+   if(!alive)return;
+   viewer=mountAvatarSpinner(canvasWrap,{
+     pending:()=>stage.classList.remove('model-ready'),
+     ready:()=>stage.classList.add('model-ready'),
+     error:()=>{stage.classList.remove('model-ready');note.textContent='3B önizleme kullanılamıyor. Karakterinle oyuna girebilirsin.';}
+   });
+   if(viewer)viewer.select(modelUrl());
+   else note.textContent='3B önizleme bu tarayıcıda kapalı. Oyuna yine girebilirsin.';
+ }).catch(()=>{if(alive)note.textContent='3B önizleme yüklenemedi. Oyuna yine girebilirsin.';});
 }
 function enter(initial,reset=false){
+ if(pickerDispose)pickerDispose();
  state={...initial};everPlayed=true;launchArgs={initial,reset};
  view.hidden=true;main.hidden=true;rooms?.hide();setPlaying(true);
  if(!ready){bootFrame();}

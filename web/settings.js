@@ -1,7 +1,7 @@
 const KEY = 'garaj.settings.v1';
 const defaults = {
   resolution: 'auto', fullscreen: false, vsync: true, fpsLimit: 0,
-  quality: 'medium', viewDistance: 80, shadowQuality: 'medium', textureQuality: 'medium',
+  quality: 'medium', viewDistance: 80, shadowQuality: 'medium', textureQuality: 'medium', lightingPeriod:'day',
   sensitivity: 1, fov: 75, headBob:true, headBobStrength:68, cameraSway:true, cameraSwayStrength:44, runCamera:true, cameraSmoothing:25, tutorial: true, autosave: true, damage: true,
   economy: 'normal', traffic: 50, customers: 50,
   volume: {master: 100, menu: 65, ui: 75, game: 85, engine: 75, mechanics: 75, ambience: 65, music: 50, npc: 75},
@@ -37,7 +37,7 @@ const categories = {
     ['fullscreen','Tam ekran','bool'],['vsync','V-Sync','bool','Tarayıcı ekran eşzamanlamasını kendisi yönetir.'],
     ['fpsLimit','FPS limiti',[[0,'Sınırsız'],[30,'30'],[60,'60'],[120,'120'],[144,'144']]],
     ['quality','Grafik kalitesi',qual],['viewDistance','Görüş mesafesi',[25,100,5,'%'],'','range'],
-    ['shadowQuality','Gölge kalitesi',qual],['textureQuality','Kaplama kalitesi',qual]],
+    ['shadowQuality','Sabit zemin gölgesi',[['low','Kapalı'],['medium','Hafif'],['high','Belirgin']]],['textureQuality','Kaplama kalitesi',qual],['lightingPeriod','Galeri aydınlatması',[['day','Sabah'],['night','Akşam']]]],
   'Oynanış':[
     ['sensitivity','Kamera hassasiyeti',[.2,3,.1,'×'],'','range'], ['fov','Kamera görüş açısı',[55,105,1,'°'],'','range'],
     ['headBob','Adım kamera hareketi','bool'],['headBobStrength','Adım hareketi şiddeti',[0,100,1,'%'],'','range'],['cameraSway','Kamera ağırlık aktarımı','bool'],['cameraSwayStrength','Ağırlık aktarımı şiddeti',[0,100,1,'%'],'','range'],['runCamera','Koşu kamera hareketi','bool'],['cameraSmoothing','Kamera yumuşatma',[0,100,1,'%'],'','range'],['motionBlur','Motion Blur','bool','Web akıcılığı için devre dışı.'],['tutorial','Rehber görevlerini göster','bool'],['autosave','Otomatik kaydet','bool'],['damage','Araç hasarı','bool'],

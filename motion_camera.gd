@@ -39,6 +39,11 @@ func add_look(delta_px: Vector2, sensitivity: float) -> void:
 		pitch = _target.x
 		yaw = _target.y
 
+func clear_pending_look() -> void:
+	_target = Vector2(pitch, yaw)
+	_look_delta = Vector2.ZERO
+	_sway = Vector2.ZERO
+
 func reset_view(pitch_rad: float, yaw_rad: float, crouch_ratio: float = 0.0) -> void:
 	pitch = clampf(pitch_rad, deg_to_rad(-85.0), deg_to_rad(85.0))
 	yaw = wrapf(yaw_rad, -PI, PI)

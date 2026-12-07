@@ -15,7 +15,7 @@ var measure := 0.0
 var yaw := 0.0
 var pitch := 0.0
 var drag_id := -1
-var mouse_lock_time := 0
+var look_gate := preload("res://look_input.gd").new()
 var angle_button: Button
 var light_button: Button
 var reflect_button: Button
@@ -82,6 +82,9 @@ var game_fov := 70.0
 var max_view := 75.0
 var texture_filter := BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 var using_shadows := true
+var gallery_shade: MeshInstance3D
+var gallery_shade_material: ShaderMaterial
+var gallery_sky: PanoramaSkyMaterial
 var base_scale := 1.0
 var show_tutorial := true
 var keys := {"forward":KEY_W,"back":KEY_S,"left":KEY_A,"right":KEY_D,"sprint":KEY_SHIFT,
@@ -201,16 +204,18 @@ func build_lighting() -> void:
     var panorama := PanoramaSkyMaterial.new()
     panorama.panorama = preload("res://assets/sunset.hdr")
     panorama.energy_multiplier = 0.83
+    gallery_sky = panorama
     var sky := Sky.new()
     sky.sky_material = panorama
     sky.radiance_size = Sky.RADIANCE_SIZE_128
     hdr.sky = sky
     hdr.sky_rotation = Vector3(0, deg_to_rad(24), 0)
     hdr.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-    hdr.ambient_light_color = Color("#eac6a8")
-    hdr.ambient_light_energy = 0.44
+    hdr.ambient_light_color = Color("#f1e8df")
+    hdr.ambient_light_energy = 0.69
+    hdr.ambient_light_sky_contribution = 0.0
     hdr.adjustment_enabled = true
-    hdr.adjustment_contrast = 1.07
+    hdr.adjustment_contrast = 1.02
     hdr.adjustment_saturation = 0.93
     hdr.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
     hdr.tonemap_mode = Environment.TONE_MAPPER_FILMIC
@@ -226,25 +231,20 @@ func build_lighting() -> void:
     add_child(world)
 
     sun = DirectionalLight3D.new()
-    sun.name = "Akşam güneşi"
-    sun.rotation_degrees = Vector3(-23, -66, 0)
-    sun.light_color = Color("#ffca93")
-    sun.light_energy = 1.60
-    sun.shadow_enabled = true
-    # One map avoids cascade seams crossing the thin window frames while walking.
-    sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-    sun.directional_shadow_max_distance = 22.0
-    sun.directional_shadow_fade_start = 0.72
-    sun.light_angular_distance = 0.0
-    sun.shadow_bias = 0.035
-    sun.shadow_normal_bias = 0.72
+    sun.name = "Sabit yumuşak pencere dolgusu"
+    sun.rotation_degrees = Vector3(-30,-66,0)
+    sun.light_color = Color("#ffe2be")
+    sun.light_energy = .57
+    # Architectural shading is a single fixed draw, never a shadow-map pass.
+    sun.shadow_enabled = false
     add_child(sun)
 
     fill = OmniLight3D.new()
     fill.name = "Galeri armatür ışığı"
     fill.position = Vector3(0.3, 2.6, -0.9)
-    fill.light_color = Color("#ffbc78")
-    fill.light_energy = 1.95
+    fill.light_color = Color("#ffedda")
+    fill.light_energy = 1.36
+    fill.shadow_enabled = false
     fill.omni_range = 9.0
     fill.omni_attenuation = 1.3
     add_child(fill)
@@ -253,13 +253,15 @@ func build_lighting() -> void:
     relight.position = Vector3(1.8,2.55,-3.30)
     relight.light_color = Color("#f3c298")
     relight.light_energy = 0.66
+    relight.shadow_enabled = false
     relight.omni_range = 4.6
     add_child(relight)
-    # Local warm pools under the fixtures; only the sun renders shadow maps.
+    # Low energy local highlights; no light renders shadow maps.
     for pos: Vector3 in [Vector3(-2.65,3.30,.15), Vector3(2.50,3.30,-3.3), Vector3(2.50,3.30,3.15)]:
         var lamp := SpotLight3D.new()
         lamp.light_color = Color("#ffe0ba")
-        lamp.light_energy = 1.05
+        lamp.light_energy = .77
+        lamp.shadow_enabled = false
         lamp.spot_range = 5.5
         lamp.spot_angle = 51.0
         lamp.spot_attenuation = 0.82
@@ -327,7 +329,7 @@ func build_room() -> void:
     box("Beton süpürgelik",Vector3(1.62,0.065,-5.387),Vector3(8.84,0.13,0.070),plaster)
     box("Beton süpürgelik",Vector3(5.871,0.065,0),Vector3(0.072,0.13,11.25),plaster)
 
-    # Long, sightline-clear side glazing: mullions cast real sunlight shadows, panes don't.
+    # Long side glazing; the floor uses a fixed architectural shade mask.
     box("Pencere kaide",Vector3(-6.02,0.21,0),Vector3(0.22,0.42,11.22),plaster)
     box("Üst taşıyıcı",Vector3(-6.02,3.65,0),Vector3(0.26,0.34,11.24),dark)
     var window_profiles := SurfaceTool.new()
@@ -445,6 +447,16 @@ func build_tile_and_drain() -> void:
     floor_mesh.material_override = gallery_tile
     floor_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
     add_child(floor_mesh)
+    gallery_shade_material = ShaderMaterial.new()
+    gallery_shade_material.shader = preload("res://gallery_window_shade.gdshader")
+    gallery_shade = MeshInstance3D.new()
+    gallery_shade.name = "Sabit pencere gölge deseni"
+    gallery_shade.mesh = floor_mesh.mesh
+    gallery_shade.material_override = gallery_shade_material
+    gallery_shade.position.y = .012
+    gallery_shade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    # Local floor contact strips already provide a static grounding shadow for furniture.
+    add_child(gallery_shade)
 
     var well := simple(Color("#181613"),.96)
     box("Gömülü drenaj kanalı",Vector3(-.85,-.092,3.92),Vector3(5.87,.06,.244),well,false)
@@ -502,7 +514,7 @@ func put_print(pos: Vector3, texture: Texture2D, frame: Material) -> void:
 func floor_contact(pos: Vector3, size: Vector2, strength: float) -> void:
     var m := ShaderMaterial.new()
     m.shader = preload("res://floor_contact.gdshader")
-    m.set_shader_parameter("intensity",strength)
+    m.set_shader_parameter("intensity",strength*.43)
     var quad := PlaneMesh.new()
     quad.size = size
     var stamp := MeshInstance3D.new()
@@ -583,6 +595,7 @@ func focus_office() -> void:
     office_active = true
     if not game_online: set_office_user("local")
     game_pause = true
+    clear_look_input()
     play_controls.hide()
     Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
     touch_move = Vector2.ZERO
@@ -671,11 +684,19 @@ func set_angle(index: int) -> void:
     pitch = view.rotation.x
     if motion_ready: motion.reset_view(pitch,yaw,crouch_ratio)
 
+func set_lighting_period(daylight: bool) -> void:
+    warm = daylight
+    if gallery_sky != null:
+        gallery_sky.energy_multiplier = .83 if warm else .30
+    # Interior colors stay legible at night, regardless of how many props are present.
+    sun.light_color = Color("#ffe2be") if warm else Color("#c4d8f7")
+    sun.light_energy = .57 if warm else .40
+    fill.light_energy = 1.36
+    if is_instance_valid(light_button):
+        light_button.text = "Işık: sabah" if warm else "Işık: akşam"
+
 func toggle_sun() -> void:
-    warm = not warm
-    sun.visible = warm
-    fill.light_energy = 1.95 if warm else 2.42
-    light_button.text = "Güneş: açık" if warm else "Güneş: kapalı"
+    set_lighting_period(not warm)
 
 func toggle_reflection() -> void:
     shine = not shine
@@ -685,7 +706,7 @@ func toggle_reflection() -> void:
 
 func apply_quality(on: bool) -> void:
     high_quality = on
-    hdr.ssao_enabled = on and not OS.has_feature("web")
+    hdr.ssao_enabled = false
     hdr.glow_enabled = on
     relight.visible = on
     for lamp in lights:
@@ -855,6 +876,8 @@ func setup_walkway() -> void:
 func _physics_process(delta: float) -> void:
     if choosing or menu_mode or game_pause:
         return
+    var look: Vector2 = look_gate.take(cam_sensitivity * .0028)
+    if not look.is_zero_approx(): turn_camera(look)
     if not current_driver_car.is_empty():
         move_car(delta)
         return
@@ -896,8 +919,13 @@ func _physics_process(delta: float) -> void:
     else:
         update_perspective(delta)
 
+func clear_look_input(locked: bool = false) -> void:
+    look_gate.clear(Time.get_ticks_msec(),locked)
+    if motion_ready: motion.clear_pending_look()
+
 func _notification(what: int) -> void:
-    if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+    if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+        clear_look_input()
         drag_id = -1
         move_touch = -1
         touch_move = Vector2.ZERO
@@ -930,19 +958,19 @@ func _unhandled_input(event: InputEvent) -> void:
             if touch_move.length() < .14:
                 touch_move = Vector2.ZERO
         elif event.index == drag_id:
-            turn_camera(event.relative)
+            look_gate.touch(event.screen_relative, Time.get_ticks_msec())
     elif event is InputEventMouseButton and not is_mobile:
         if event.button_index == MOUSE_BUTTON_LEFT and event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
-            # Web pointer lock must be requested directly during user input.
-            mouse_lock_time = Time.get_ticks_msec()
+            # Web pointer lock must be requested during this user gesture.
+            clear_look_input(not managed)
             Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
     elif event is InputEventMouseMotion and not is_mobile and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-        if Time.get_ticks_msec()-mouse_lock_time > 90:
-            turn_camera(event.screen_relative)
+        look_gate.mouse(event.screen_relative,Time.get_ticks_msec(),get_viewport().get_visible_rect().size)
     elif event is InputEventKey and event.pressed and not event.echo:
         var key: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
         if key == int(keys.menu):
             if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+                clear_look_input()
                 Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
             elif managed:
                 link("state",{"state":save_state()})
@@ -952,11 +980,11 @@ func _unhandled_input(event: InputEvent) -> void:
         if key == int(keys.drive) and managed: request_drive()
         if key == int(keys.inventory) and managed: link("inventory")
         if key == KEY_F5 and managed: link("state",{"state":save_state()}); link("save")
-        if event.keycode == KEY_1: set_angle(0)
-        if event.keycode == KEY_2: set_angle(1)
-        if event.keycode == KEY_3: set_angle(2)
-        if event.keycode == KEY_4: set_angle(3)
-        if event.keycode == KEY_5: set_angle(4)
+        if not managed and key == KEY_1: set_angle(0)
+        if not managed and key == KEY_2: set_angle(1)
+        if not managed and key == KEY_3: set_angle(2)
+        if not managed and key == KEY_4: set_angle(3)
+        if not managed and key == KEY_5: set_angle(4)
         if event.keycode == KEY_Q: apply_quality(not high_quality)
         if event.keycode == KEY_R: toggle_reflection()
         if event.keycode == KEY_L: toggle_sun()
@@ -966,7 +994,7 @@ func turn_camera(delta: Vector2) -> void:
     if motion_ready and not third_person and current_driver_car.is_empty():
         motion.add_look(delta,cam_sensitivity*.0028)
         return
-    yaw -= delta.x * 0.0028 * cam_sensitivity
+    yaw = wrapf(yaw - delta.x * 0.0028 * cam_sensitivity,-PI,PI)
     pitch = clampf(pitch - delta.y * .0028 * cam_sensitivity,-1.46,1.26)
     if not third_person:
         view.rotation = Vector3(pitch,yaw,0)
@@ -1255,6 +1283,7 @@ func setup_front_camera() -> void:
 func show_front() -> void:
     menu_mode = true
     game_pause = true
+    clear_look_input()
     Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
     touch_move = Vector2.ZERO
     choosing = false
@@ -1284,6 +1313,7 @@ func poll_link() -> void:
 func apply_message(m: Dictionary) -> void:
     match String(m.get("type","")):
         "settings": apply_game_settings(m.get("settings",{}))
+        "look-capture": clear_look_input(bool(m.get("locked",false)) and not game_pause and not menu_mode)
         "menu": show_front()
         "preview":
             menu_mode = false
@@ -1300,6 +1330,7 @@ func apply_message(m: Dictionary) -> void:
             elif not choosing: open_character_picker()
             select_avatar(clampi(int(source.get("avatar",0)),0,3))
             finish_character_picker()
+            clear_look_input()
             if bool(m.get("reset",false)):
                 if not current_driver_car.is_empty(): end_drive()
                 set_angle(0)
@@ -1330,6 +1361,7 @@ func apply_message(m: Dictionary) -> void:
         "office-busy": office_busy_until = Time.get_ticks_msec()+1800
         "pause":
             game_pause = true
+            clear_look_input()
             Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
         "resume":
             if player_started:
@@ -1364,9 +1396,12 @@ func apply_game_settings(s: Dictionary) -> void:
     Engine.max_fps = clampi(int(s.get("fpsLimit",0)),0,144)
     max_view = clampf(float(s.get("viewDistance",80)),25,100)
     view.far = max_view
-    sun.directional_shadow_max_distance = 15 if s.get("shadowQuality") == "medium" else 26
     using_shadows = s.get("shadowQuality") != "low"
-    sun.shadow_enabled = using_shadows
+    sun.shadow_enabled = false
+    if is_instance_valid(gallery_shade):
+        gallery_shade.visible = using_shadows
+        gallery_shade_material.set_shader_parameter("strength",.16 if s.get("shadowQuality") == "medium" else .22)
+    set_lighting_period(s.get("lightingPeriod","day") != "night")
     var height := float(String(s.get("resolution","auto")).get_slice("x",1)) if String(s.get("resolution","auto")).contains("x") else 0.0
     base_scale = clampf(height/maxf(320.0,get_viewport().get_visible_rect().size.y),.62,1.32) if height > 0 else 1.0
     var filters := {"low":BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS,"medium":BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS,"high":BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC}
@@ -1460,6 +1495,7 @@ func save_state() -> Dictionary:
         cars[id] = {"x":c.position.x,"z":c.position.z,"yaw":c.rotation.y}
     out["vehicles"] = cars
     out["visible_cars"] = car_bodies.values().filter(func(car): return car.visible).size()
+    out["lighting_period"] = "day" if warm else "night"
     return out
 
 func sync_room(room: Variant, uid: String) -> void:
