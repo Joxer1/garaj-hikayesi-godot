@@ -2,6 +2,7 @@ const KEY = 'garaj.settings.v1';
 const defaults = {
   resolution: 'auto', fullscreen: false, vsync: true, fpsLimit: 0,
   quality: 'medium', viewDistance: 80, shadowQuality: 'medium', textureQuality: 'medium', lightingPeriod:'day',
+  shadowDistance:22,reflectionQuality:'local',floorGloss:70,sunStrength:78,dynamicShadows:false,
   sensitivity: 1, fov: 75, headBob:true, headBobStrength:68, cameraSway:true, cameraSwayStrength:44, runCamera:true, cameraSmoothing:25, tutorial: true, autosave: true, damage: true,
   economy: 'normal', traffic: 50, customers: 50,
   volume: {master: 100, menu: 65, ui: 75, game: 85, engine: 75, mechanics: 75, ambience: 65, music: 50, npc: 75},
@@ -37,7 +38,13 @@ const categories = {
     ['fullscreen','Tam ekran','bool'],['vsync','V-Sync','bool','Tarayıcı ekran eşzamanlamasını kendisi yönetir.'],
     ['fpsLimit','FPS limiti',[[0,'Sınırsız'],[30,'30'],[60,'60'],[120,'120'],[144,'144']]],
     ['quality','Grafik kalitesi',qual],['viewDistance','Görüş mesafesi',[25,100,5,'%'],'','range'],
-    ['shadowQuality','Sabit zemin gölgesi',[['low','Kapalı'],['medium','Hafif'],['high','Belirgin']]],['textureQuality','Kaplama kalitesi',qual],['lightingPeriod','Galeri aydınlatması',[['day','Sabah'],['night','Akşam']]]],
+    ['textureQuality','Kaplama kalitesi',qual],['lightingPeriod','Galeri aydınlatması',[['day','Sabah'],['night','Akşam']]],
+    ['sunStrength','Güneş gücü',[0,100,2,'%'],'İç mekân ışıkları güneşten bağımsızdır.','range'],
+    ['shadowQuality','Güneş gölgesi',[['off','Kapalı'],['low','Hafif'],['medium','Dengeli'],['high','Yüksek']]],
+    ['shadowDistance','Gölge mesafesi',[8,38,1,' m'],'Hafif profilde en fazla 14 m.','range'],
+    ['dynamicShadows','Araç ve karakter gölgeleri','bool','Küçük dekorlar gölge haritasına girmez.'],
+    ['reflectionQuality','Yansımalar',[['off','Kapalı'],['sky','Gökyüzü'],['local','Galeri + gökyüzü']],'Galeri yansıması bir kez hesaplanır.'],
+    ['floorGloss','Zemin parlaklığı',[0,100,1,'%'],'','range']],
   'Oynanış':[
     ['sensitivity','Kamera hassasiyeti',[.2,3,.1,'×'],'','range'], ['fov','Kamera görüş açısı',[55,105,1,'°'],'','range'],
     ['headBob','Adım kamera hareketi','bool'],['headBobStrength','Adım hareketi şiddeti',[0,100,1,'%'],'','range'],['cameraSway','Kamera ağırlık aktarımı','bool'],['cameraSwayStrength','Ağırlık aktarımı şiddeti',[0,100,1,'%'],'','range'],['runCamera','Koşu kamera hareketi','bool'],['cameraSmoothing','Kamera yumuşatma',[0,100,1,'%'],'','range'],['motionBlur','Motion Blur','bool','Web akıcılığı için devre dışı.'],['tutorial','Rehber görevlerini göster','bool'],['autosave','Otomatik kaydet','bool'],['damage','Araç hasarı','bool'],

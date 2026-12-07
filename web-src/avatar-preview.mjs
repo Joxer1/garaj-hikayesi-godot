@@ -23,7 +23,7 @@ function disposeModel(object){
 
 export function mountAvatarSpinner(host,callbacks={}){
  let renderer;
- try {renderer=new WebGLRenderer({alpha:true,antialias:true,powerPreference:'low-power'});}
+ try {renderer=new WebGLRenderer({alpha:true,antialias:false,powerPreference:'default',precision:'mediump'});}
  catch{return null;}
  renderer.setClearColor(0,0);
  renderer.outputColorSpace=SRGBColorSpace;
@@ -40,9 +40,8 @@ export function mountAvatarSpinner(host,callbacks={}){
  camera.position.set(0,1.05,3.72);camera.lookAt(0,.94,0);
  const loader=new GLTFLoader(), canvas=renderer.domElement;
  let model=null, modelUrl='', ready=false, serial=0, active=true, disposed=false;
- let angle=0, applied=-10, frame=0, previous=0,lastDraw=0, idleAfter=0, pointer=null, originX=0;
- let started=null;
- const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+ let angle=0, applied=-10, frame=0, previous=0, idleAfter=0, pointer=null, originX=0;
+ let started=null, auto=true, fraction=1, averageFrame=16.7, perfCheck=0;
  canvas.setAttribute('aria-label','Karakteri çevirmek için sürükle veya ok tuşlarını kullan');
  canvas.setAttribute('role','img');canvas.tabIndex=0;
  host.append(canvas);
@@ -50,7 +49,7 @@ export function mountAvatarSpinner(host,callbacks={}){
   if(disposed)return;
   const area=host.getBoundingClientRect();
   if(!area.width||!area.height)return;
-  const factor=Math.min(devicePixelRatio||1,1.25,790/Math.max(area.width,area.height));
+  const factor=Math.min(devicePixelRatio||1,1,560/Math.max(area.width,area.height))*fraction;
   renderer.setPixelRatio(factor);
   renderer.setSize(Math.round(area.width),Math.round(area.height),false);
   camera.aspect=area.width/area.height;
@@ -61,14 +60,18 @@ export function mountAvatarSpinner(host,callbacks={}){
  function draw(now){
   if(disposed)return;
   frame=requestAnimationFrame(draw);
-  const dt=Math.min(.065,(now-(previous||now))/1000);previous=now;
-  if(!active||document.hidden||!ready||now-lastDraw<32)return;
-  lastDraw=now;
-  if(pointer===null&&now>=idleAfter&&!reduced.matches)angle=(angle+dt*.65)%turn;
+  if(!active||document.hidden||!ready){previous=0;return;}
+  const frameMs=previous?Math.min(120,now-previous):16.7;previous=now;
+  averageFrame=averageFrame*.92+frameMs*.08;
+  if(now-perfCheck>900){
+    perfCheck=now;
+    const next=averageFrame>24?Math.max(.57,fraction-.16):averageFrame<14.2?Math.min(1,fraction+.08):fraction;
+    if(next!==fraction){fraction=next;updateSize();}
+  }
+  if(pointer===null&&now>=idleAfter&&auto)angle=(angle+frameMs*.00064)%turn;
   if(applied===angle)return;
   pedestal.rotation.y=angle;applied=angle;
   renderer.render(scene,camera);
-  // A presentation-only value used by tests and accessibility helpers.
   canvas.dataset.yaw=Math.round(angle*180/Math.PI);
  }
  frame=requestAnimationFrame(draw);
@@ -79,11 +82,12 @@ export function mountAvatarSpinner(host,callbacks={}){
  }
  function move(e){
    if(pointer!==e.pointerId)return;
+   if(e.pointerType==='mouse'&&e.buttons===0){stop(e);return;}
    angle=(angle+(e.clientX-originX)*.012)%turn;originX=e.clientX;
  }
  function stop(e){
    if(pointer!==e.pointerId)return;
-   pointer=null;idleAfter=performance.now()+1450;canvas.classList.remove('grabbing');
+   pointer=null;idleAfter=performance.now()+900;canvas.classList.remove('grabbing');
  }
  function key(e){
    const d=e.key==='ArrowLeft'?-1:e.key==='ArrowRight'?1:0;
@@ -93,14 +97,18 @@ export function mountAvatarSpinner(host,callbacks={}){
  canvas.addEventListener('pointerdown',start);canvas.addEventListener('pointermove',move);
  canvas.addEventListener('pointerup',stop);canvas.addEventListener('pointercancel',stop);canvas.addEventListener('lostpointercapture',stop);
  canvas.addEventListener('keydown',key);
+ const blur=()=>{if(pointer!==null)stop({pointerId:pointer});};
+ addEventListener('blur',blur);
  return {
+  setAuto(value){auto=Boolean(value);idleAfter=performance.now()+200;},
   async select(url){
     if(disposed||url===modelUrl)return;
     modelUrl=url;const ticket=++serial;
     started?.abort();started=new AbortController();
     ready=false;callbacks.pending?.();
-    angle=0;applied=-10;idleAfter=performance.now()+700;
+    angle=0;applied=-10;idleAfter=performance.now()+320;
     if(model){pedestal.remove(model);disposeModel(model);model=null;}
+    renderer.clear();
     try{
      const resp=await fetch(url,{signal:started.signal});
      if(!resp.ok)throw Error('Model unavailable');
@@ -122,7 +130,7 @@ export function mountAvatarSpinner(host,callbacks={}){
   destroy(){
    if(disposed)return;
    disposed=true;active=false;serial++;
-   started?.abort();observer.disconnect();cancelAnimationFrame(frame);
+   started?.abort();observer.disconnect();cancelAnimationFrame(frame);removeEventListener('blur',blur);
    if(model)disposeModel(model);
    renderer.dispose();renderer.forceContextLoss();canvas.remove();
   }

@@ -6,22 +6,31 @@ func _initialize() -> void:
 func _run() -> void:
     var scene: Node3D = load("res://studio.tscn").instantiate()
     root.add_child(scene)
-    var shade: MeshInstance3D = scene.get("gallery_shade")
-    var mat: ShaderMaterial = shade.material_override
-    scene.apply_game_settings({"shadowQuality":"medium","lightingPeriod":"day","quality":"medium"})
-    var shade_strength: float = mat.get_shader_parameter("strength")
-    var lights := scene.find_children("*","Light3D",true,false)
-    for lamp: Light3D in lights:
-        assert(not lamp.shadow_enabled, "Real-time shadow map enabled: " + str(lamp.name))
-    var stable_transform := shade.transform
-    var stable_fill: float = scene.get("fill").light_energy
-    scene.apply_game_settings({"shadowQuality":"medium","lightingPeriod":"night","quality":"medium"})
-    assert(shade.visible)
-    assert(shade.transform == stable_transform)
-    assert(is_equal_approx(mat.get_shader_parameter("strength"),shade_strength))
-    assert(is_equal_approx(scene.get("fill").light_energy,stable_fill))
-    scene.apply_game_settings({"shadowQuality":"low","lightingPeriod":"night","quality":"low"})
-    assert(not shade.visible)
-    assert(not scene.get("hdr").ssao_enabled)
-    print("PASS ",lights.size()," lights without shadow maps; fixed day/evening mask/fill; low budget switch")
+    var sun: DirectionalLight3D = scene.get("sun")
+    var fill: OmniLight3D = scene.get("fill")
+    var probe: ReflectionProbe = scene.get("mirror")
+    var sky: Environment = scene.get("hdr")
+    var floor_material: ORMMaterial3D = scene.get("gallery_tile")
+    scene.apply_game_settings({"shadowQuality":"medium","lightingPeriod":"day","quality":"medium","reflectionQuality":"local"})
+    for lamp: Light3D in scene.find_children("*","Light3D",true,false):
+        assert(lamp.shadow_enabled == (lamp==sun))
+    assert(probe.visible and probe.box_projection and not probe.enable_shadows)
+    assert(probe.update_mode == ReflectionProbe.UPDATE_ONCE)
+    assert(probe.cull_mask == 1)
+    var car := scene.get("car_bodies").city as Node3D
+    for piece: MeshInstance3D in car.find_children("*","MeshInstance3D",true,false):
+        assert(piece.layers == 2 and piece.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+    scene.apply_game_settings({"shadowQuality":"high","lightingPeriod":"night","quality":"high","shadowDistance":30,
+        "reflectionQuality":"sky","dynamicShadows":true,"floorGloss":100,"sunStrength":69})
+    assert(sun.shadow_enabled and sun.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS)
+    assert(is_equal_approx(sun.directional_shadow_max_distance,30))
+    assert(not probe.visible and sky.reflected_light_source == Environment.REFLECTION_SOURCE_SKY)
+    assert(floor_material.roughness < .45)
+    for piece: MeshInstance3D in car.find_children("*","MeshInstance3D",true,false):
+        assert(piece.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+    scene.apply_game_settings({"shadowQuality":"off","lightingPeriod":"night","quality":"low","reflectionQuality":"off","sunStrength":0})
+    assert(not sun.shadow_enabled and not sun.visible)
+    assert(not probe.visible and sky.reflected_light_source == Environment.REFLECTION_SOURCE_DISABLED)
+    assert(fill.visible and fill.light_energy > 1.0)
+    print("PASS bounded real sun shadows, independently adjustable reflections, optional vehicle casting and consistent evening fill")
     quit()

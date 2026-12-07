@@ -16,6 +16,7 @@ var yaw := 0.0
 var pitch := 0.0
 var drag_id := -1
 var look_gate := preload("res://look_input.gd").new()
+var web_mouse_locked := false
 var angle_button: Button
 var light_button: Button
 var reflect_button: Button
@@ -82,8 +83,13 @@ var game_fov := 70.0
 var max_view := 75.0
 var texture_filter := BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 var using_shadows := true
-var gallery_shade: MeshInstance3D
-var gallery_shade_material: ShaderMaterial
+var shadow_quality := "medium"
+var shadow_reach := 22.0
+var dynamic_shadows := false
+var outdoor_sun_level := .78
+var reflection_quality := "local"
+var floor_gloss := .70
+var glass_surface: ShaderMaterial
 var gallery_sky: PanoramaSkyMaterial
 var base_scale := 1.0
 var show_tutorial := true
@@ -163,13 +169,14 @@ func orm(stem: String, tile: Vector3, depth: float, spectrum: Color = Color.WHIT
     m.metallic_specular = 0.64 if metallic > 0.0 else 0.42
     return m
 
-func box(title: String, pos: Vector3, dim: Vector3, mat: Material, caster: bool = true) -> MeshInstance3D:
+func box(title: String, pos: Vector3, dim: Vector3, mat: Material, caster: bool = false) -> MeshInstance3D:
     var o := MeshInstance3D.new()
     var mesh := BoxMesh.new()
     mesh.size = dim
     o.mesh = mesh
     o.material_override = mat
     o.name = title
+    o.set_meta("shadow_label",title)
     o.position = pos
     if not caster:
         o.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -231,12 +238,17 @@ func build_lighting() -> void:
     add_child(world)
 
     sun = DirectionalLight3D.new()
-    sun.name = "Sabit yumuşak pencere dolgusu"
-    sun.rotation_degrees = Vector3(-30,-66,0)
+    sun.name = "Galeri güneşi"
+    sun.rotation_degrees = Vector3(-34,-64,0)
     sun.light_color = Color("#ffe2be")
-    sun.light_energy = .57
-    # Architectural shading is a single fixed draw, never a shadow-map pass.
-    sun.shadow_enabled = false
+    sun.light_energy = 1.04
+    sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+    sun.directional_shadow_max_distance = 22.0
+    sun.directional_shadow_fade_start = .73
+    sun.shadow_bias = .048
+    sun.shadow_normal_bias = .62
+    sun.shadow_opacity = .55
+    sun.shadow_enabled = true
     add_child(sun)
 
     fill = OmniLight3D.new()
@@ -256,7 +268,7 @@ func build_lighting() -> void:
     relight.shadow_enabled = false
     relight.omni_range = 4.6
     add_child(relight)
-    # Low energy local highlights; no light renders shadow maps.
+    # Only the directional sun uses a shadow map; interior lights are cheap fills.
     for pos: Vector3 in [Vector3(-2.65,3.30,.15), Vector3(2.50,3.30,-3.3), Vector3(2.50,3.30,3.15)]:
         var lamp := SpotLight3D.new()
         lamp.light_color = Color("#ffe0ba")
@@ -276,7 +288,8 @@ func build_lighting() -> void:
     mirror.size = Vector3(12.5, 4.4, 11.8)
     mirror.box_projection = true
     mirror.interior = true
-    mirror.intensity = 0.88
+    mirror.intensity = 0.92
+    mirror.max_distance = 17.0
     mirror.enable_shadows = false
     mirror.cull_mask = 1 # Static geometry only; the selected avatar is on layer 2.
     mirror.update_mode = ReflectionProbe.UPDATE_ONCE
@@ -299,6 +312,7 @@ func build_room() -> void:
     var plaster := simple(Color("#625341"))
     var glass := ShaderMaterial.new()
     glass.shader = preload("res://quality_glass.gdshader")
+    glass_surface = glass
     build_tile_and_drain()
     var paving := orm("Paving",Vector3(7.2,5.4,1),0.66,Color("#b5a797"))
     box("Dış taş zemin",Vector3(-1,-0.17,-12.6),Vector3(31.0,0.20,14.9),paving,false)
@@ -329,7 +343,7 @@ func build_room() -> void:
     box("Beton süpürgelik",Vector3(1.62,0.065,-5.387),Vector3(8.84,0.13,0.070),plaster)
     box("Beton süpürgelik",Vector3(5.871,0.065,0),Vector3(0.072,0.13,11.25),plaster)
 
-    # Long side glazing; the floor uses a fixed architectural shade mask.
+    # Long side glazing: the merged metal frame casts; glass itself never casts.
     box("Pencere kaide",Vector3(-6.02,0.21,0),Vector3(0.22,0.42,11.22),plaster)
     box("Üst taşıyıcı",Vector3(-6.02,3.65,0),Vector3(0.26,0.34,11.24),dark)
     var window_profiles := SurfaceTool.new()
@@ -349,6 +363,7 @@ func build_room() -> void:
     frame.name = "Hafif çelik cam profilleri"
     frame.mesh = window_profiles.commit()
     frame.material_override = steel
+    frame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
     add_child(frame)
     var seal := MeshInstance3D.new()
     seal.mesh = gaskets.commit()
@@ -397,6 +412,7 @@ func build_room() -> void:
     planter.mesh = pot
     planter.material_override = simple(Color("#694637"),0.72)
     planter.position = Vector3(4.78,.18,-4.73)
+    planter.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
     add_child(planter)
     prop("res://assets/Calathea.glb",Vector3(4.78,.34,-4.73),.93,33.0,"_b")
     prop("res://assets/ToolChest.glb",Vector3(-1.75,0.01,-4.98),0.78,8.0)
@@ -413,6 +429,25 @@ func build_room() -> void:
     floor_contact(Vector3(4.78,.005,-4.73), Vector2(.72,.70), .45)
     prop("res://assets/SideTable.glb",Vector3(3.69,0.03,-3.26),0.49,26.0)
     floor_contact(Vector3(3.69,.034,-3.26),Vector2(1.27,1.27),.32)
+    register_architectural_casters()
+
+func register_architectural_casters() -> void:
+    # Only structural meshes, not the number of products or props, set the baseline shadow load.
+    var shell_names := ["Tavan kaplaması","Çelik kiriş gövdesi","Arka açık sıva","Arka gri alt duvar",
+        "Sağ açık sıva","Sağ gri alt duvar","Giriş arkası sıva","Pencere kaide","Üst taşıyıcı",
+        "Kapı çelik kılavuz","Kepenk kutusu","Kapı cam dikme"]
+    for node in get_children():
+        if not node is MeshInstance3D: continue
+        for label in shell_names:
+            if String(node.name).begins_with(label) or String(node.name).begins_with("@") and node.has_meta("shadow_label") and String(node.get_meta("shadow_label")).begins_with(label):
+                node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+                break
+
+func mark_moveable_meshes(model: Node3D) -> void:
+    if not is_instance_valid(model): return
+    for part: MeshInstance3D in model.find_children("*","MeshInstance3D",true,false):
+        part.layers = 2 # do not appear in the one-time static reflection capture
+        part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if dynamic_shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 # Build the cutout into the floor itself, so the channel reads as recessed
 # rather than an orange decal fighting the tile for depth.
@@ -447,17 +482,6 @@ func build_tile_and_drain() -> void:
     floor_mesh.material_override = gallery_tile
     floor_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
     add_child(floor_mesh)
-    gallery_shade_material = ShaderMaterial.new()
-    gallery_shade_material.shader = preload("res://gallery_window_shade.gdshader")
-    gallery_shade = MeshInstance3D.new()
-    gallery_shade.name = "Sabit pencere gölge deseni"
-    gallery_shade.mesh = floor_mesh.mesh
-    gallery_shade.material_override = gallery_shade_material
-    gallery_shade.position.y = .012
-    gallery_shade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-    # Local floor contact strips already provide a static grounding shadow for furniture.
-    add_child(gallery_shade)
-
     var well := simple(Color("#181613"),.96)
     box("Gömülü drenaj kanalı",Vector3(-.85,-.092,3.92),Vector3(5.87,.06,.244),well,false)
     for z: float in [3.815,4.025]:
@@ -538,6 +562,7 @@ func prop(path: String, pos: Vector3, height: float, rotate: float, one_variant:
     var bounds := AABB()
     var set := false
     for child: MeshInstance3D in object.find_children("*","MeshInstance3D",true,false):
+        child.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
         var b := (object.global_transform.affine_inverse() * child.global_transform) * child.get_aabb()
         bounds = bounds.merge(b) if set else b
         set = true
@@ -557,6 +582,8 @@ func setup_office_props() -> void:
     shell.name = "Galeri OS monitörü"
     shell.position = OFFICE_BASE
     add_child(shell)
+    for part: MeshInstance3D in shell.find_children("*","MeshInstance3D",true,false):
+        part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
     var screen := shell.find_child("screen",true,false) as MeshInstance3D
     if screen != null:
         office_screen_mat = simple(Color.WHITE,.31)
@@ -687,37 +714,60 @@ func set_angle(index: int) -> void:
 func set_lighting_period(daylight: bool) -> void:
     warm = daylight
     if gallery_sky != null:
-        gallery_sky.energy_multiplier = .83 if warm else .30
-    # Interior colors stay legible at night, regardless of how many props are present.
-    sun.light_color = Color("#ffe2be") if warm else Color("#c4d8f7")
-    sun.light_energy = .57 if warm else .40
-    fill.light_energy = 1.36
+        gallery_sky.energy_multiplier = .87 if warm else .38
+    sun.rotation_degrees = Vector3(-34,-64,0) if warm else Vector3(-19,-71,0)
+    sun.light_color = Color("#ffe5c1") if warm else Color("#ffc991")
+    sun.light_energy = (.28+(1.12 if warm else .65)*outdoor_sun_level) if outdoor_sun_level > 0.0 else 0.0
+    sun.visible = outdoor_sun_level > 0.0
+    fill.light_energy = 1.32 if warm else 1.43
+    sun.shadow_opacity = (.34 if shadow_quality == "low" else .69 if shadow_quality == "high" else .53) * (1.0 if warm else .78)
     if is_instance_valid(light_button):
         light_button.text = "Işık: sabah" if warm else "Işık: akşam"
 
 func toggle_sun() -> void:
     set_lighting_period(not warm)
 
-func toggle_reflection() -> void:
-    shine = not shine
-    mirror.visible = shine and high_quality
+func set_reflections() -> void:
+    shine = reflection_quality != "off"
+    mirror.visible = reflection_quality == "local"
+    mirror.intensity = lerpf(.57,1.05,floor_gloss)
     hdr.reflected_light_source = Environment.REFLECTION_SOURCE_SKY if shine else Environment.REFLECTION_SOURCE_DISABLED
-    reflect_button.text = "Yansıma: açık" if shine else "Yansıma: kapalı"
+    gallery_tile.roughness = lerpf(.96,.40,floor_gloss)
+    gallery_tile.metallic_specular = lerpf(.23,.61,floor_gloss) if shine else .18
+    if glass_surface != null:
+        glass_surface.set_shader_parameter("sheen_scale", (0.0 if not shine else .72 if reflection_quality == "sky" else 1.05))
+    if is_instance_valid(reflect_button):
+        reflect_button.text = "Yansıma: açık" if shine else "Yansıma: kapalı"
+
+func toggle_reflection() -> void:
+    reflection_quality = "off" if shine else "local"
+    set_reflections()
 
 func apply_quality(on: bool) -> void:
     high_quality = on
     hdr.ssao_enabled = false
-    hdr.glow_enabled = on
+    hdr.glow_enabled = false
     relight.visible = on
     for lamp in lights:
         lamp.visible = on
-    mirror.visible = on and shine
-    mirror.intensity = .91
     gallery_tile.normal_scale = .46 if on else .27
+    set_reflections()
     var vp := get_viewport()
     vp.scaling_3d_scale = base_scale * (0.76 if is_mobile and not on else 1.0)
     vp.msaa_3d = Viewport.MSAA_DISABLED
     quality_button.text = "Kalite: üst" if on else "Kalite: hafif"
+
+func configure_shadow_budget() -> void:
+    using_shadows = shadow_quality != "off" and outdoor_sun_level > 0.0
+    var high := shadow_quality == "high"
+    sun.shadow_enabled = using_shadows
+    sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if high else DirectionalLight3D.SHADOW_ORTHOGONAL
+    sun.directional_shadow_split_1 = .36
+    sun.directional_shadow_blend_splits = high
+    sun.directional_shadow_max_distance = minf(shadow_reach,14.0) if shadow_quality == "low" else shadow_reach
+    for car: Node3D in car_bodies.values(): mark_moveable_meshes(car)
+    for avatar: Node3D in avatar_pool: mark_moveable_meshes(avatar)
+    for avatar: Node3D in peers.values(): mark_moveable_meshes(avatar)
 
 func setup_interface() -> void:
     var plane := CanvasLayer.new()
@@ -876,6 +926,15 @@ func setup_walkway() -> void:
 func _physics_process(delta: float) -> void:
     if choosing or menu_mode or game_pause:
         return
+    if managed and web_mouse_locked and not is_mobile:
+        var packets: Variant = JavaScriptBridge.eval("window.garajTakeMouse()")
+        if packets is String:
+            var data: Variant = JSON.parse_string(packets)
+            if data is Array:
+                var now := Time.get_ticks_msec()
+                for pair: Variant in data:
+                    if pair is Array and pair.size() == 2:
+                        look_gate.mouse(Vector2(float(pair[0]),float(pair[1])),now,get_viewport().get_visible_rect().size)
     var look: Vector2 = look_gate.take(cam_sensitivity * .0028)
     if not look.is_zero_approx(): turn_camera(look)
     if not current_driver_car.is_empty():
@@ -920,7 +979,9 @@ func _physics_process(delta: float) -> void:
         update_perspective(delta)
 
 func clear_look_input(locked: bool = false) -> void:
+    web_mouse_locked = managed and locked
     look_gate.clear(Time.get_ticks_msec(),locked)
+    if managed: JavaScriptBridge.eval("window.garajClearLook()")
     if motion_ready: motion.clear_pending_look()
 
 func _notification(what: int) -> void:
@@ -964,7 +1025,7 @@ func _unhandled_input(event: InputEvent) -> void:
             # Web pointer lock must be requested during this user gesture.
             clear_look_input(not managed)
             Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-    elif event is InputEventMouseMotion and not is_mobile and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+    elif event is InputEventMouseMotion and not managed and not is_mobile and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
         look_gate.mouse(event.screen_relative,Time.get_ticks_msec(),get_viewport().get_visible_rect().size)
     elif event is InputEventKey and event.pressed and not event.echo:
         var key: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
@@ -1139,6 +1200,7 @@ func build_avatar(index: int) -> void:
     var first := true
     for mesh: MeshInstance3D in model.find_children("*","MeshInstance3D",true,false):
         mesh.layers = 2
+        mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if dynamic_shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
         var box_: AABB = (inverse * mesh.global_transform) * mesh.get_aabb()
         bounds = box_ if first else bounds.merge(box_)
         first = false
@@ -1262,6 +1324,7 @@ func setup_display_cars() -> void:
             c.queue_free()
             continue
         model.reparent(c,false)
+        mark_moveable_meshes(c)
         var collider := CollisionShape3D.new()
         var shape := BoxShape3D.new()
         shape.size = Vector3(1.58,1.24,3.74)
@@ -1396,12 +1459,14 @@ func apply_game_settings(s: Dictionary) -> void:
     Engine.max_fps = clampi(int(s.get("fpsLimit",0)),0,144)
     max_view = clampf(float(s.get("viewDistance",80)),25,100)
     view.far = max_view
-    using_shadows = s.get("shadowQuality") != "low"
-    sun.shadow_enabled = false
-    if is_instance_valid(gallery_shade):
-        gallery_shade.visible = using_shadows
-        gallery_shade_material.set_shader_parameter("strength",.16 if s.get("shadowQuality") == "medium" else .22)
+    shadow_quality = String(s.get("shadowQuality","medium"))
+    shadow_reach = clampf(float(s.get("shadowDistance",22)),8.0,38.0)
+    dynamic_shadows = bool(s.get("dynamicShadows",false))
+    outdoor_sun_level = clampf(float(s.get("sunStrength",78))/100.0,0.0,1.0)
+    reflection_quality = String(s.get("reflectionQuality","local"))
+    floor_gloss = clampf(float(s.get("floorGloss",70))/100.0,0.0,1.0)
     set_lighting_period(s.get("lightingPeriod","day") != "night")
+    configure_shadow_budget()
     var height := float(String(s.get("resolution","auto")).get_slice("x",1)) if String(s.get("resolution","auto")).contains("x") else 0.0
     base_scale = clampf(height/maxf(320.0,get_viewport().get_visible_rect().size.y),.62,1.32) if height > 0 else 1.0
     var filters := {"low":BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS,"medium":BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS,"high":BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC}
@@ -1496,6 +1561,8 @@ func save_state() -> Dictionary:
     out["vehicles"] = cars
     out["visible_cars"] = car_bodies.values().filter(func(car): return car.visible).size()
     out["lighting_period"] = "day" if warm else "night"
+    out["shadow_mode"] = shadow_quality
+    out["reflect_mode"] = reflection_quality
     return out
 
 func sync_room(room: Variant, uid: String) -> void:
@@ -1529,7 +1596,7 @@ func read_peer(pose: Dictionary) -> void:
         var skin := AVATAR_SCENES[av].instantiate() as Node3D
         add_child(skin)
         skin.position = point
-        for mesh: MeshInstance3D in skin.find_children("*","MeshInstance3D",true,false): mesh.layers = 2
+        mark_moveable_meshes(skin)
         install_stance(skin)
         peers[id]=skin
         var animators := skin.find_children("*","AnimationPlayer",true,false)

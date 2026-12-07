@@ -19,10 +19,14 @@ const assert=require('node:assert/strict');
  await bt('Oyuna Devam Et').click(); await p.waitForFunction(()=>window.q.at(-1)?.lighting_period==='day'&&window.q.at(-1)?.visible_cars===3,{},{timeout:55000});
  await snap('day');
  await p.locator('#return-menu').click();await bt('Ayarlar').click();
- await p.getByLabel('Galeri aydınlatması').selectOption('night');await bt('Uygula').click();await p.getByText('Ayarlar kaydedildi.').waitFor();
+ await p.getByLabel('Galeri aydınlatması').selectOption('night');
+ await p.getByLabel('Güneş gölgesi').selectOption('high');
+ await p.getByLabel('Yansımalar',{exact:true}).selectOption('local');
+ await p.getByLabel('Araç ve karakter gölgeleri').check();
+ await bt('Uygula').click();await p.getByText('Ayarlar kaydedildi.').waitFor();
  await bt('Ana Menü').click();await bt('Oyuna Devam Et').click();
- await p.waitForFunction(()=>window.q.at(-1)?.lighting_period==='night'&&window.q.at(-1)?.visible_cars===3,{},{timeout:55000});
+ await p.waitForFunction(()=>window.q.at(-1)?.lighting_period==='night'&&window.q.at(-1)?.visible_cars===3&&window.q.at(-1)?.shadow_mode==='high'&&window.q.at(-1)?.reflect_mode==='local',{},{timeout:55000});
  await snap('night');assert.deepEqual(errors,[]);
- console.log('PASS day and evening loaded with three owned cars, setting saved, no shader runtime errors');
+ console.log('PASS day and evening with three cars; high shadows, local reflection and optional vehicle shadows persisted with no shader/runtime errors');
  }finally{await b.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
