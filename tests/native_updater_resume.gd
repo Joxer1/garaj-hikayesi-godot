@@ -7,6 +7,11 @@ const SIZE := Updater.DOWNLOAD_CHUNK + 4096
 
 class RecordingUpdater extends "res://native_updater.gd":
     var launched := ""
+    var block_rename := false
+    var rename_attempts := 0
+    func _rename_update(from: String, to: String) -> Error:
+        rename_attempts += 1
+        return ERR_FILE_NO_PERMISSION if block_rename else super._rename_update(from,to)
     func _launch(path: String, _version: String) -> void:
         launched = path
 
@@ -26,6 +31,7 @@ func _run() -> void:
     var updater := RecordingUpdater.new()
     root.add_child(updater)
     updater.configure("0.5.11")
+    updater.block_rename="--pretend-windows-lock" in OS.get_cmdline_user_args()
     updater._offer = release
     var base := updater._package_candidates(release)[0]
     await updater._install()
@@ -34,7 +40,9 @@ func _run() -> void:
         quit(1)
         return
     await updater._install()
-    if updater.launched != base or not await updater._verified_exe(base, release):
+    var installed := updater.launched
+    var used_right_path:=installed==base if not updater.block_rename else (installed!=base and installed.get_base_dir().get_file().begins_with("build-") and updater.rename_attempts>=3)
+    if not used_right_path or not await updater._verified_exe(installed, release):
         push_error("Second attempt did not resume and produce a verified EXE")
         quit(1)
         return
@@ -50,9 +58,9 @@ func _run() -> void:
         quit(1)
         return
     await restarted._install()
-    if restarted.launched != base:
+    if restarted.launched != installed:
         push_error("Restart failed to open the cached verified EXE")
         quit(1)
         return
-    print("PASS: completed range survives interruption, next request resumes, cached EXE opens without HTTP")
+    print("PASS: completed range survives interruption, next request resumes, cached verified EXE opens without HTTP; fallback=%s" % str(installed != base))
     quit()

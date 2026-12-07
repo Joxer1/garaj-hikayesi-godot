@@ -84,9 +84,15 @@ func _release_folder(release: Dictionary) -> String:
     return ProjectSettings.globalize_path(UPDATE_DIR.path_join("v" + String(release.version)))
 
 
+func _cache_folder(release: Dictionary) -> String:
+    # The prefix is only a directory label. Integrity still checks all 64 hex characters.
+    return _release_folder(release).path_join("u-" + String(release.sha256).left(16))
+
+
 func _package_candidates(release: Dictionary) -> PackedStringArray:
     var folder := _release_folder(release)
-    var paths := PackedStringArray([folder.path_join("sha256-" + String(release.sha256)).path_join(RELEASE_FILE)])
+    var paths := PackedStringArray([_cache_folder(release).path_join(RELEASE_FILE),
+        folder.path_join("sha256-" + String(release.sha256)).path_join(RELEASE_FILE)])
     if not DirAccess.dir_exists_absolute(folder):
         return paths
     for name in DirAccess.get_directories_at(folder):
@@ -97,7 +103,11 @@ func _package_candidates(release: Dictionary) -> PackedStringArray:
 
 func _file_length(path: String) -> int:
     var file := FileAccess.open(path, FileAccess.READ)
-    return file.get_length() if file != null else -1
+    if file == null:
+        return -1
+    var size := file.get_length()
+    file.close()
+    return size
 
 
 func _has_cached_package(release: Dictionary) -> bool:
@@ -123,7 +133,7 @@ func _install() -> void:
             return
 
     var folder := _release_folder(release)
-    var cache_dir := folder.path_join("sha256-" + String(release.sha256))
+    var cache_dir := _cache_folder(release)
     if DirAccess.make_dir_recursive_absolute(cache_dir) != OK and not DirAccess.dir_exists_absolute(cache_dir):
         _finish("Güncelleme klasörüne yazılamadı.", true)
         return
@@ -135,9 +145,19 @@ func _install() -> void:
     _temp_file = _stage_folder.path_join("segment.part")
     var final_path := cache_dir.path_join(RELEASE_FILE)
     var partial := final_path + ".part"
+    var legacy_partial := folder.path_join("sha256-" + String(release.sha256)).path_join(RELEASE_FILE + ".part")
+    if _file_length(partial) <= 0 and _file_length(legacy_partial) > 0:
+        _rename_update(legacy_partial, partial)
+    var complete_source := partial
+    for name in DirAccess.get_directories_at(folder):
+        if not name.begins_with("transfer-") or name == _stage_folder.get_file(): continue
+        var retained := folder.path_join(name).path_join("segment.part")
+        if _file_length(retained) == int(release.size) and await _verified_exe(retained,release):
+            complete_source=retained
+            break
     _download_size = int(release.size)
     _last_progress = -1
-    while true:
+    while complete_source==partial:
         var offset := maxi(0, _file_length(partial))
         if offset > _download_size:
             if DirAccess.remove_absolute(partial) != OK:
@@ -167,10 +187,9 @@ func _install() -> void:
             _finish("İndirme kesildi. Tamamlanan kısımlar korundu; tekrar tıkla.", true)
             return
         if response_code == HTTPClient.RESPONSE_OK and bytes == _download_size:
-            # Some mirrors ignore Range. Accept only a complete file, still verified below.
-            if DirAccess.rename_absolute(_temp_file, partial) != OK:
-                _finish("İndirilen paket kaydedilemedi.", true)
-                return
+            # Some mirrors ignore Range. Verify and publish this complete response directly.
+            complete_source = _temp_file
+            break
         elif response_code == HTTPClient.RESPONSE_PARTIAL_CONTENT and bytes == end - offset + 1 and valid_range(response[2], offset, end, _download_size):
             if not _append_segment(_temp_file, partial, offset):
                 _finish("İndirme diske yazılamadı veya başka bir güncelleyici açık.", true)
@@ -181,14 +200,72 @@ func _install() -> void:
             return
 
     status_changed.emit("Paketin boyutu ve SHA-256 özeti doğrulanıyor…", false, true, false)
-    if not await _verified_exe(partial, release):
-        DirAccess.remove_absolute(partial)
+    if not await _verified_exe(complete_source, release):
+        DirAccess.remove_absolute(complete_source)
         _finish("Paket doğrulanamadı ve açılmadı. Tekrar indirmen gerekiyor.", true)
         return
-    if DirAccess.rename_absolute(partial, final_path) != OK:
-        _finish("Paket kaydedilemedi. Mevcut oyun değiştirilmedi.", true)
+    var published := await _publish_verified_package(complete_source, final_path, release)
+    if published.is_empty():
+        # If this server ignored Range, keep the verified full file in its transfer folder.
+        if complete_source == _temp_file:
+            _temp_file = ""
+            _stage_folder = ""
+        _finish("Paket doğrulandı, ancak kaydedilemedi. İndirme korunuyor. Tekrar dene veya ZIP’i kullan.", true)
         return
-    _launch(final_path, String(release.version))
+    _launch(published, String(release.version))
+
+
+func _rename_update(from: String, to: String) -> Error:
+    return DirAccess.rename_absolute(from, to)
+
+
+func _publish_verified_package(source: String, destination: String, release: Dictionary) -> String:
+    # Avoid trying to replace anything already on disk. Windows can keep an executable open.
+    if not FileAccess.file_exists(destination) and not DirAccess.dir_exists_absolute(destination):
+        for delay in [0.0, 0.30, 0.85]:
+            if delay > 0.0:
+                await get_tree().create_timer(delay).timeout
+            if _rename_update(source, destination) == OK:
+                return destination
+    elif await _verified_exe(destination, release):
+        return destination
+    # Some Windows file-sharing modes permit a read/copy but deny moving the same source.
+    # Copy into a fresh folder; never run a partial or a copy with a mismatched digest.
+    var folder := _release_folder(release).path_join("build-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
+    if DirAccess.make_dir_absolute(folder) != OK:
+        return ""
+    var candidate := folder.path_join(RELEASE_FILE)
+    if await _copy_package(source, candidate, int(release.size)) and await _verified_exe(candidate, release):
+        DirAccess.remove_absolute(source)
+        return candidate
+    DirAccess.remove_absolute(candidate)
+    DirAccess.remove_absolute(folder)
+    return ""
+
+
+func _copy_package(source: String, target: String, size: int) -> bool:
+    var input := FileAccess.open(source,FileAccess.READ)
+    if input == null or input.get_length() != size:
+        return false
+    var output := FileAccess.open(target,FileAccess.WRITE)
+    if output == null:
+        return false
+    var left := size
+    var since := Time.get_ticks_usec()
+    while left > 0:
+        var chunk := input.get_buffer(mini(left,HASH_CHUNK))
+        if chunk.is_empty(): break
+        output.store_buffer(chunk)
+        if output.get_error() != OK: break
+        left -= chunk.size()
+        if left > 0 and Time.get_ticks_usec() - since > 6000:
+            await get_tree().process_frame
+            since = Time.get_ticks_usec()
+    output.flush()
+    var ok := left == 0 and output.get_error() == OK
+    output.close()
+    input.close()
+    return ok
 
 
 static func valid_range(headers: PackedStringArray, start: int, end: int, total: int) -> bool:
@@ -224,10 +301,11 @@ func _append_segment(segment: String, partial: String, offset: int) -> bool:
             break
         left -= data.size()
     dest.flush()
-    if left != 0 or dest.get_error() != OK:
-        dest.resize(offset)
-        return false
-    return true
+    var written := left == 0 and dest.get_error() == OK
+    if not written: dest.resize(offset)
+    dest.close()
+    src.close()
+    return written
 
 
 func _launch(path: String, version: String) -> void:
@@ -317,6 +395,7 @@ func _verified_exe(path: String, release: Dictionary) -> bool:
         if left > 0 and Time.get_ticks_usec() - frame_start >= 6000:
             await get_tree().process_frame
             frame_start = Time.get_ticks_usec()
+    file.close()
     return context.finish().hex_encode() == String(release.sha256)
 
 
