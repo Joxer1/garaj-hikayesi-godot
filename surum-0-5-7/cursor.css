@@ -1,0 +1,16 @@
+/* Cursor art is local CSS; no animation, JavaScript or network asset requests. */
+@media (any-pointer: fine) and (forced-colors: none) {
+  :root {
+    --galeri-arrow: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2228%22%20height%3D%2228%22%20viewBox%3D%220%200%2028%2028%22%3E%3Cpath%20d%3D%22M5%203%2023%2016%2015%2017%2012%2024%205%203Z%22%20fill%3D%22%23fafbff%22%20stroke%3D%22%2312151d%22%20stroke-width%3D%222%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpath%20d%3D%22M8%208%2018%2015l-5%20.6-1.6%204z%22%20fill%3D%22%23ea304c%22%2F%3E%3C%2Fsvg%3E") 5 3, default;
+    --galeri-action: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2228%22%20height%3D%2228%22%20viewBox%3D%220%200%2028%2028%22%3E%3Cpath%20d%3D%22M10%2015V6a2%202%200%200%201%204%200v6l6%201a3%203%200%200%201%202%203l-1%205a4%204%200%200%201-4%204h-3a5%205%200%200%201-4-2l-4-5a2%202%200%200%201%203-3l1%201Z%22%20fill%3D%22%23fafbff%22%20stroke%3D%22%2312151d%22%20stroke-width%3D%222%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpath%20d%3D%22M12%207v8%22%20stroke%3D%22%23ea304c%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E") 12 4, pointer;
+    --galeri-orbit: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2228%22%20height%3D%2228%22%20viewBox%3D%220%200%2028%2028%22%3E%3Ccircle%20cx%3D%2214%22%20cy%3D%2214%22%20r%3D%2211%22%20fill%3D%22%23151820%22%20stroke%3D%22white%22%20stroke-width%3D%222%22%2F%3E%3Cpath%20d%3D%22m10%209-5%205%205%205m8-10%205%205-5%205M6%2014h16%22%20fill%3D%22none%22%20stroke%3D%22%23ff4663%22%20stroke-width%3D%222%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E") 14 14, grab;
+    --galeri-drag: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2228%22%20height%3D%2228%22%20viewBox%3D%220%200%2028%2028%22%3E%3Ccircle%20cx%3D%2214%22%20cy%3D%2214%22%20r%3D%2211%22%20fill%3D%22%23d92343%22%20stroke%3D%22%23fff%22%20stroke-width%3D%222%22%2F%3E%3Cpath%20d%3D%22m10%209-5%205%205%205m8-10%205%205-5%205M6%2014h16%22%20fill%3D%22none%22%20stroke%3D%22white%22%20stroke-width%3D%222%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E") 14 14, grabbing;
+  }
+  html, body, #canvas {cursor: var(--galeri-arrow)}
+  button:not(:disabled), a[href], select:not(:disabled), summary,
+  input:is([type=range],[type=radio],[type=checkbox]):not(:disabled),
+  #view-content .settings-row .settings-toggle:not(:disabled),
+  .garageos button:not(:disabled) {cursor:var(--galeri-action)}
+  .avatar-canvas canvas, .garageos-titlebar {cursor:var(--galeri-orbit)}
+  .avatar-canvas canvas.grabbing, .garageos-titlebar:active {cursor:var(--galeri-drag)}
+}
