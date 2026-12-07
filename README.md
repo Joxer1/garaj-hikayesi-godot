@@ -37,3 +37,7 @@ WASD veya oklar: gezinme. Fareyi sürükle: bakış. Telefonda sol tarafı sür�
 
 ## 0.3.1 · Fare ve gölgeler
 Masaüstünde sahneye bir kez tıkla, basılı tutmadan fareyle etrafa bak. Escape imleci serbest bırakır. Dokunmatik giriş aynı kaldı. Güneş tek gölge haritası kullanır; pencere gölgelerinde iki haritanın sınırı artık yoktur.
+
+## 0.3.2 · İç mekân
+Motorun 60 FPS tavanı kaldırıldı; tarayıcı ve ekran yenilemesi sınır olabilir. Bakış aşağı 87°, yukarı 72°. Duvar tabelası kaldırıldı.
+- [Television 02](https://polyhaven.com/a/television_02), [Metal Office Desk](https://polyhaven.com/a/metal_office_desk), [Drawer Cabinet](https://polyhaven.com/a/drawer_cabinet), [Fabric Pattern 07](https://polyhaven.com/a/fabric_pattern_07): Poly Haven CC0. Web için küçültülmüş PBR kaynaklar. Halı tek PBR yüzey, iki özgün teknik baskı 640×896.

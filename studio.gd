@@ -30,7 +30,7 @@ var touch_hint: Label
 var lights: Array[SpotLight3D] = []
 
 func _ready() -> void:
-    Engine.max_fps = 60
+    Engine.max_fps = 0 # The browser refresh cadence remains in charge on Web.
     build_lighting()
     build_room()
     setup_walkway()
@@ -246,37 +246,26 @@ func build_room() -> void:
     for i in range(38):
         box("Izgara dişi",Vector3(-3.67+i*0.151,0.018,3.92),Vector3(0.037,0.015,0.151),accent,false)
 
-    # Minimal scale objects, deliberately no cars, NPCs or gameplay.
-    var rug := simple(Color("#655039"),0.97)
-    box("Halı",Vector3(3.4,0.015,-3.83),Vector3(3.4,0.026,2.53),rug,false)
-    for i in range(15):
-        box("Halı dokuma çizgisi",Vector3(1.83+i*0.224,0.03,-3.83),Vector3(0.033,0.003,2.48),ochre,false)
-    box("Ahşap banko",Vector3(0.81,0.45,-4.08),Vector3(2.66,0.90,0.90),wood)
-    box("Banko üst tablası",Vector3(0.81,0.95,-4.08),Vector3(2.79,0.11,1.02),wood)
-    box("Banko taban",Vector3(0.81,0.075,-3.605),Vector3(2.58,0.14,0.045),dark)
-    for x: float in [-0.45,0.79,2.06]:
-        box("Banko köşe profili",Vector3(x,0.435,-3.61),Vector3(0.043,0.83,0.036),dark)
+    # Furnishings use scanned PBR materials; the textile is one surface.
+    var rug := simple(Color.WHITE,0.96)
+    rug.albedo_texture = preload("res://assets/ShowroomRug.jpg")
+    rug.normal_texture = preload("res://assets/ShowroomRugNormal.jpg")
+    rug.normal_enabled = true
+    rug.normal_scale = .42
+    rug.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+    var carpet := MeshInstance3D.new()
+    var carpet_mesh := PlaneMesh.new()
+    carpet_mesh.size = Vector2(3.45,2.55)
+    carpet.mesh = carpet_mesh
+    carpet.position = Vector3(3.4,.024,-3.80)
+    carpet.material_override = rug
+    carpet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    add_child(carpet)
+
+    prop("res://assets/WorkDesk.glb",Vector3(.77,.004,-4.08),.91,0.0)
+    prop("res://assets/RetroScreen.glb",Vector3(1.36,.916,-4.30),.40,-8.0)
+    prop("res://assets/FileCabinet.glb",Vector3(2.64,.006,-5.08),1.74,0.0)
     var ivory := simple(Color("#b8a788"),0.53)
-    if ResourceLoader.exists("res://assets/RetroScreen.glb"):
-        prop("res://assets/RetroScreen.glb",Vector3(1.48,1.016,-4.29),.35,0.0)
-    else:
-        var off_screen := simple(Color("#252e24"),0.19,0.08)
-        box("CRT gövde",Vector3(1.47,1.19,-4.24),Vector3(0.43,0.37,0.37),ivory)
-        box("CRT ekran",Vector3(1.47,1.21,-4.045),Vector3(0.35,0.256,0.021),off_screen)
-    box("Retro klavye",Vector3(1.47,1.028,-3.92),Vector3(0.40,0.043,0.16),ivory)
-    box("Dosya dolabı",Vector3(2.59,0.89,-5.09),Vector3(0.52,1.78,0.57),dark)
-    for i in range(4):
-        box("Dosya kulbu",Vector3(2.59,0.27+i*0.41,-4.777),Vector3(0.13,0.033,0.037),accent)
-    box("Tabela kenar",Vector3(0.80,2.43,-5.391),Vector3(1.84,0.92,0.055),accent)
-    box("Tabela yüzü",Vector3(0.8,2.43,-5.352),Vector3(1.76,0.84,0.046),simple(Color("#242923"),0.56))
-    var brand := Label3D.new()
-    brand.text = "GARAJ\nHİKÂYESİ"
-    brand.font_size = 75
-    brand.pixel_size = 0.0045
-    brand.modulate = Color("#ead4a5")
-    brand.outline_size = 0
-    brand.position = Vector3(0.8,2.43,-5.317)
-    add_child(brand)
     # Ready-made photogrammetry/PBR pieces, kept at real-world scale.
     prop("res://assets/Lounge.glb",Vector3(0.48,0.01,-3.10),0.86,147.0)
     prop("res://assets/Lounge.glb",Vector3(3.48,0.025,-4.33),0.85,-20.0)
@@ -295,14 +284,9 @@ func build_room() -> void:
     prop("res://assets/WallClock.glb",Vector3(4.20,2.24,-5.36),0.44,0.0)
     var ledger := simple(Color("#524039"),0.82)
     for i in range(3):
-        box("Tezgahta katalog",Vector3(0.34 + i*.05,1.017 + i*.016,-4.05),Vector3(.26,.015,.21),ledger if i%2==0 else ivory,false)
-    var poster_frame := simple(Color("#363128"),0.48)
-    var paper := simple(Color("#d8c09a"),0.90)
-    for x: float in [-1.78,3.42,5.05]:
-        box("Atölye çerçevesi",Vector3(x,1.86,-5.407),Vector3(.40,.56,.028),poster_frame,false)
-        box("Çerçeveli kâğıt",Vector3(x,1.86,-5.390),Vector3(.33,.49,.008),paper,false)
-        for i in range(5):
-            box("Kâğıt baskı çizgisi",Vector3(x,1.72+i*.064,-5.384),Vector3(.23 - .015*(i%3),.013,.003),ledger,false)
+        box("Tezgahta katalog",Vector3(0.34 + i*.05,0.925 + i*.016,-4.05),Vector3(.26,.015,.21),ledger if i%2==0 else ivory,false)
+    put_print(Vector3(-1.70,1.98,-5.399),preload("res://assets/TechnicalPrint1.jpg"),dark)
+    put_print(Vector3(4.96,1.95,-5.399),preload("res://assets/TechnicalPrint2.jpg"),dark)
     floor_contact(Vector3(0.81,.003,-4.05), Vector2(3.5,1.45), .43)
     floor_contact(Vector3(.48,.005,-3.10), Vector2(1.22,1.13), .38)
     floor_contact(Vector3(-1.75,.004,-4.98), Vector2(1.45,.83), .50)
@@ -310,6 +294,20 @@ func build_room() -> void:
     floor_contact(Vector3(4.78,.005,-4.73), Vector2(.72,.70), .45)
     prop("res://assets/SideTable.glb",Vector3(3.69,0.03,-3.26),0.49,26.0)
     floor_contact(Vector3(3.69,.034,-3.26),Vector2(1.27,1.27),.32)
+
+func put_print(pos: Vector3, texture: Texture2D, frame: Material) -> void:
+    box("Atölye baskısı · çerçeve",pos,Vector3(.53,.73,.041),frame,false)
+    var card := MeshInstance3D.new()
+    var quad := QuadMesh.new()
+    quad.size = Vector2(.49,.686)
+    card.mesh = quad
+    card.position = pos + Vector3(0,0,.022)
+    var paper := simple(Color.WHITE,.94)
+    paper.albedo_texture = texture
+    paper.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+    card.material_override = paper
+    card.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    add_child(card)
 
 func floor_contact(pos: Vector3, size: Vector2, strength: float) -> void:
     var m := ShaderMaterial.new()
@@ -423,13 +421,6 @@ func setup_interface() -> void:
     var theme_override := Theme.new()
     theme_override.default_font_size = 17
     root.theme = theme_override
-    var title := Label.new()
-    title.text = "GARAJ HİKÂYESİ  /  GÖRSEL TEST"
-    title.position = Vector2(20,14)
-    title.add_theme_font_size_override("font_size",17)
-    title.add_theme_color_override("font_color",Color("#fff0d4"))
-    title.add_theme_color_override("font_shadow_color",Color("#120d08"))
-    root.add_child(title)
     var ribbon := HBoxContainer.new()
     root.add_child(ribbon)
     ribbon.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
@@ -463,7 +454,7 @@ func setup_interface() -> void:
     compact = Label.new()
     compact.add_theme_font_size_override("font_size",13)
     compact.add_theme_color_override("font_color",Color("#f5ddac"))
-    compact.position = Vector2(20,42)
+    compact.position = Vector2(20,18)
     root.add_child(compact)
     if is_mobile:
         touch_hint = Label.new()
@@ -502,13 +493,13 @@ func setup_walkway() -> void:
     solid(Vector3(1.62,1.5,-5.55),Vector3(8.84,3,.24))
     solid(Vector3(-6.08,1.5,-5.52),Vector3(.20,3,.25))
     # Coarse collision for props rather than costly mesh colliders.
-    solid(Vector3(.81,.45,-4.08),Vector3(2.79,.90,1.02))
+    solid(Vector3(.77,.45,-4.08),Vector3(2.31,.91,1.09))
     solid(Vector3(.48,.41,-3.1),Vector3(.72,.82,.70))
     solid(Vector3(3.48,.41,-4.33),Vector3(.72,.82,.70))
     solid(Vector3(3.69,.25,-3.26),Vector3(.78,.50,.78))
     solid(Vector3(-1.75,.39,-4.98),Vector3(.91,.78,.55))
     solid(Vector3(4.78,.35,-4.73),Vector3(.51,.70,.51))
-    solid(Vector3(2.59,.89,-5.09),Vector3(.52,1.78,.57))
+    solid(Vector3(2.64,.87,-5.08),Vector3(1.07,1.74,.47))
     # Keep the walk within completed, textured geometry.
     solid(Vector3(-8.63,1.25,.0),Vector3(.18,2.5,11.25))
     solid(Vector3(-7.4,1.25,4.42),Vector3(2.45,2.5,.18))
@@ -580,5 +571,5 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func turn_camera(delta: Vector2) -> void:
     yaw -= delta.x * 0.0028
-    pitch = clampf(pitch - delta.y * 0.0028,-0.60,0.52)
+    pitch = clampf(pitch - delta.y * 0.0028,deg_to_rad(-87.0),deg_to_rad(72.0))
     view.rotation = Vector3(pitch,yaw,0)
