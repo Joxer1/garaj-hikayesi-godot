@@ -187,3 +187,22 @@ body{letter-spacing:.016em}
 @media(max-width:540px){.menu-edge{inset:5px}.top-bar{padding-top:calc(1.65rem + env(safe-area-inset-top))}.brand-mark{width:7.5rem}.brand-title{font-size:3.05rem}.brand-caption{font-size:.53rem}.profile-button{min-width:0}.profile-arrow{display:none}.main-menu nav{width:min(84vw,20rem)}.main-menu{padding-top:2.3rem}.menu-action{min-height:2.64rem}.in-panel .view-panel{max-height:91dvh}.settings-layout,.settings-layout[data-tab=display]{grid-template-columns:minmax(0,1fr);min-height:0}.settings-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-right:0;border-bottom:1px solid #64738445;padding:0 0 .56rem;gap:.22rem}.settings-rows{padding:.62rem .09rem 0}#view-content .settings-tab{font-size:.78rem;gap:.28rem;padding:.27rem .22rem;min-height:2.25rem}.settings-tab svg{width:.82rem!important;height:.82rem!important}.settings-row{grid-template-columns:minmax(0,1fr) minmax(4.2rem,8rem)}.settings-description small{font-size:.67rem}.settings-label{font-size:.88rem}.view-header h1{font-size:1.35rem}.avatar-options{grid-template-columns:repeat(2,minmax(0,1fr));}.avatar-options button img{aspect-ratio:1.25/1}}
 @media(max-height:540px) and (orientation:landscape){.top-bar{padding-top:1.1rem}.main-menu{padding-top:1rem}.main-menu nav{width:min(62vw,29rem);grid-template-columns:1fr 1fr}.menu-action{min-height:2.26rem}.brand-mark{width:6.8rem}.brand-title{font-size:2.85rem}.brand-caption{font-size:.52rem}.in-panel .view-panel{max-height:92dvh}.avatar-options button img{aspect-ratio:1.5/1}}
 @media(prefers-reduced-motion:reduce){.launch-track::after{animation:none}}
+
+/* Launching this viewer loads only the selected model, never the Godot runtime. */
+.picking.in-panel .view-panel[data-screen=picker]{width:min(42vw,37rem);max-height:min(88dvh,46rem);margin:auto auto auto var(--space);align-self:flex-start}
+.picking .view-panel[data-screen=picker] .view-content{padding:1.15rem 1.2rem 1.25rem}
+.picking .avatar-options{gap:clamp(.28rem,1vw,.8rem)}
+.picking .avatar-options button img{aspect-ratio:.84/1}
+.picking .picker-footer .btn{min-height:2.6rem;padding-inline:1.1rem}
+.avatar-stage{position:fixed;inset:clamp(2.5rem,6vh,6rem) var(--space) clamp(2.2rem,6vh,6rem) auto;width:min(50vw,63rem);z-index:3;border:1px solid #93aabd4a;border-radius:.68rem;overflow:hidden;background:radial-gradient(ellipse at 50% 38%,#61304626,transparent 67%),linear-gradient(135deg,#111d2c1a,#070b12a0);box-shadow:0 1.1rem 3rem #0004}
+.avatar-stage-tag{pointer-events:none;position:absolute;top:1.15rem;left:1.25rem;display:grid;gap:.32rem;text-shadow:0 1px 3px #000;font-size:clamp(1.25rem,3vw,2.4rem);line-height:1.02}
+.avatar-stage-marker{font-size:.61rem;letter-spacing:.2em;color:#eaa0a0}
+.avatar-stand{pointer-events:none;position:absolute;left:15%;right:15%;bottom:11%;height:15%;border-radius:50%;background:radial-gradient(ellipse at center,#010306ae 17%,#090e18d6 41%,#9b455b47 52%,#0000 64%);transform:rotate(-3deg)}
+.avatar-stage-fallback{position:absolute;left:50%;top:50%;transform:translate(-50%,-51%);width:min(37%,240px);border-radius:.34rem;box-shadow:0 .5rem 2.2rem #0008}
+.avatar-canvas{position:absolute;inset:2.1rem .25rem 2rem}
+.avatar-canvas canvas{display:block;width:100%;height:100%;touch-action:pan-y;cursor:grab;outline-offset:-.2rem}
+.avatar-canvas canvas.grabbing{cursor:grabbing}
+.avatar-stage.model-ready .avatar-stage-fallback{display:none}
+.avatar-gesture{position:absolute;bottom:.3rem;left:.88rem;right:.88rem;text-align:center;color:#e3e7ee;letter-spacing:.10em;font-size:.72rem;text-shadow:0 1px 4px #000}
+@media(max-width:760px){.picking.in-panel .view-panel[data-screen=picker]{width:min(94vw,38rem);margin:1rem auto .5rem;align-self:center;max-height:none}.picking .avatar-options{grid-template-columns:repeat(4,minmax(0,1fr));}.avatar-stage{position:relative;inset:auto;width:min(94vw,38rem);height:clamp(245px,55vw,430px);margin:.2rem auto 1rem;order:4}.avatar-canvas{inset:.8rem .15rem 1.55rem}.avatar-stage-tag{top:.82rem;left:.8rem}.avatar-gesture{font-size:.6rem}.picking .menu-footer{display:none}}
+@media(max-height:520px) and (min-width:761px){.avatar-stage{inset-block:1rem}.picking.in-panel .view-panel[data-screen=picker]{margin-top:1rem}.picking .avatar-options button img{aspect-ratio:1/1}}
