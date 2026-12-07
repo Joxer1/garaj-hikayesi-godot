@@ -29,3 +29,8 @@ Godot Compatibility / WebGL 2: masaüstünde varsayılan Üst kalite, dokunmatik
 - [Mid Century Lounge Chair](https://polyhaven.com/a/mid_century_lounge_chair), [Calathea Orbifolia 01](https://polyhaven.com/a/calathea_orbifolia_01), [Metal Tool Chest](https://polyhaven.com/a/metal_tool_chest), [Wall Clock](https://polyhaven.com/a/wall_clock): Poly Haven, CC0; 512–1024 piksel ile paketlenen GLB.
 - [Cobblestone Floor 02](https://polyhaven.com/a/cobblestone_floor_02): Poly Haven, CC0; avlu taşının renk, normal ve ORM haritası.
 - Godot Shaders Library mağaza aracı olarak incelendi. Tarayıcı derlemesine editör eklentisi veya yeniden dağıtma hakkı belirsiz paket eklenmedi.
+
+## 0.3.0 · Gezilebilir galeri
+WASD veya oklar: gezinme. Fareyi sürükle: bakış. Telefonda sol tarafı sürükle: yürü, sağ tarafı sürükle: bak. Üst kalite, galerideki sarkıtların yerel ışıklarını açar. Yalnız güneş gölge haritası kullanır.
+- [Coffee Table Round 01](https://polyhaven.com/a/coffee_table_round_01), [Concrete Floor Worn 02](https://polyhaven.com/a/concrete_floor_worn_02), [Concrete Wall 005](https://polyhaven.com/a/concrete_wall_005): Poly Haven, CC0. Zeminin pürüzlülüğü iç mekâna göre yeniden ayarlandı; orijinal renk ve normal detayları korunur.
+- Yayın paketi gzip ile küçültülür. Web motoru birebir aynı ise önceki sürümün motor dosyası kullanılır.

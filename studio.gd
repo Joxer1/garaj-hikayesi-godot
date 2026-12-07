@@ -21,16 +21,26 @@ var reflect_button: Button
 var quality_button: Button
 var high_quality := true
 var relight: OmniLight3D
+var player: CharacterBody3D
+var is_mobile := false
+var touch_origin := Vector2.ZERO
+var move_touch := -1
+var touch_move := Vector2.ZERO
+var touch_hint: Label
+var lights: Array[SpotLight3D] = []
 
 func _ready() -> void:
     Engine.max_fps = 60
     build_lighting()
     build_room()
+    setup_walkway()
     setup_camera()
-    setup_interface()
-    var is_mobile := get_viewport().get_visible_rect().size.aspect() < 0.95
+    is_mobile = get_viewport().get_visible_rect().size.aspect() < 0.95
     if OS.has_feature("web"):
         is_mobile = bool(JavaScriptBridge.eval("matchMedia('(pointer: coarse)').matches")) or is_mobile
+    setup_interface()
+    if is_mobile:
+        toggle_reflection()
     apply_quality(not is_mobile)
     if "--capture" in OS.get_cmdline_user_args():
         await get_tree().create_timer(1.7).timeout
@@ -90,7 +100,7 @@ func build_lighting() -> void:
     hdr.sky_rotation = Vector3(0, deg_to_rad(24), 0)
     hdr.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
     hdr.ambient_light_color = Color("#eac6a8")
-    hdr.ambient_light_energy = 0.32
+    hdr.ambient_light_energy = 0.43
     hdr.adjustment_enabled = true
     hdr.adjustment_contrast = 1.07
     hdr.adjustment_saturation = 0.93
@@ -111,7 +121,7 @@ func build_lighting() -> void:
     sun.name = "Akşam güneşi"
     sun.rotation_degrees = Vector3(-23, -66, 0)
     sun.light_color = Color("#ffca93")
-    sun.light_energy = 1.42
+    sun.light_energy = 1.60
     sun.shadow_enabled = true
     sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
     sun.directional_shadow_max_distance = 22.0
@@ -124,7 +134,7 @@ func build_lighting() -> void:
     fill.name = "Galeri armatür ışığı"
     fill.position = Vector3(0.3, 2.6, -0.9)
     fill.light_color = Color("#ffbc78")
-    fill.light_energy = 1.75
+    fill.light_energy = 1.95
     fill.omni_range = 9.0
     fill.omni_attenuation = 1.3
     add_child(fill)
@@ -132,9 +142,21 @@ func build_lighting() -> void:
     relight.name = "Banko üzerinde yumuşak dolgu"
     relight.position = Vector3(1.8,2.55,-3.30)
     relight.light_color = Color("#f3c298")
-    relight.light_energy = 0.55
+    relight.light_energy = 0.66
     relight.omni_range = 4.6
     add_child(relight)
+    # Local warm pools under the fixtures; only the sun renders shadow maps.
+    for pos: Vector3 in [Vector3(-2.65,3.30,.15), Vector3(2.50,3.30,-3.3), Vector3(2.50,3.30,3.15)]:
+        var lamp := SpotLight3D.new()
+        lamp.light_color = Color("#ffe0ba")
+        lamp.light_energy = 1.05
+        lamp.spot_range = 5.5
+        lamp.spot_angle = 51.0
+        lamp.spot_attenuation = 0.82
+        lamp.position = pos
+        lamp.rotation_degrees.x = -83.0
+        add_child(lamp)
+        lights.append(lamp)
 
     mirror = ReflectionProbe.new()
     mirror.name = "Bir kez hesaplanan içeriden yansıma"
@@ -148,14 +170,14 @@ func build_lighting() -> void:
     add_child(mirror)
 
 func build_room() -> void:
-    concrete = orm("Floor",Vector3(2.3,2.3,2.3),0.69,Color("#faeee3"),0.13)
+    concrete = orm("StudioFloor",Vector3(3.2,3.2,3.2),0.80,Color("#f5e6d5"),0.13)
     var dark := simple(Color("#302c24"),0.42,0.65)
     dark.albedo_texture = preload("res://assets/IronColor.jpg")
     dark.albedo_color = Color("#f8eee5")
     var wood := orm("Wood",Vector3(1.46,1.15,1.0),0.46)
     var ceiling := orm("Wood",Vector3(3.2,3.2,3.2),0.30,Color("#9c7958"))
-    var wall := orm("Wall",Vector3(3.3,1,1),0.43)
-    var worn := orm("Wall",Vector3(3.3,1,1),0.55,Color.WHITE,0.0,"WallSkirtColor")
+    var wall := orm("StudioWall",Vector3(2.6,1.45,1),0.88,Color("#889078"))
+    var worn := orm("StudioWall",Vector3(2.6,0.5,1),0.92,Color("#656c54"))
     var plaster := simple(Color("#625341"))
     var ochre := simple(Color("#ad691d"),0.7)
     var glass := ShaderMaterial.new()
@@ -284,10 +306,8 @@ func build_room() -> void:
     floor_contact(Vector3(-1.75,.004,-4.98), Vector2(1.45,.83), .50)
     floor_contact(Vector3(3.48,.033,-4.31), Vector2(1.12,1.01), .38)
     floor_contact(Vector3(4.78,.005,-4.73), Vector2(.72,.70), .45)
-    box("Sehpa",Vector3(3.67,0.35,-3.48),Vector3(0.83,0.08,0.54),wood)
-    for x: float in [3.32,4.02]:
-        for z: float in [-3.69,-3.27]:
-            box("Sehpa ayağı",Vector3(x,0.16,z),Vector3(0.034,0.32,0.034),dark)
+    prop("res://assets/SideTable.glb",Vector3(3.69,0.03,-3.26),0.49,26.0)
+    floor_contact(Vector3(3.69,.034,-3.26),Vector2(1.27,1.27),.32)
 
 func floor_contact(pos: Vector3, size: Vector2, strength: float) -> void:
     var m := ShaderMaterial.new()
@@ -327,11 +347,21 @@ func prop(path: String, pos: Vector3, height: float, rotate: float, one_variant:
     object.position = pos - Vector3(0,bounds.position.y*factor,0)
 
 func setup_camera() -> void:
+    player = CharacterBody3D.new()
+    add_child(player)
+    var capsule := CapsuleShape3D.new()
+    capsule.radius = .23
+    capsule.height = 1.65
+    var collider := CollisionShape3D.new()
+    collider.shape = capsule
+    collider.position.y = .835
+    player.add_child(collider)
     view = Camera3D.new()
     view.near = 0.14
     view.far = 75.0
     view.fov = 62.0
-    add_child(view)
+    player.add_child(view)
+    view.position.y = 1.58
     adjust_camera_fov()
     get_viewport().size_changed.connect(adjust_camera_fov)
     set_angle(0)
@@ -344,21 +374,22 @@ func adjust_camera_fov() -> void:
 func set_angle(index: int) -> void:
     angle = index
     if index == 0:
-        view.position = Vector3(-0.40,1.48,5.03)
+        player.position = Vector3(-0.40,.02,5.03)
         view.look_at(Vector3(-1.45,1.43,-4.10))
     elif index == 1:
-        view.position = Vector3(-2.87,1.36,1.77)
+        player.position = Vector3(-2.87,.02,1.77)
         view.look_at(Vector3(1.33,1.06,-3.92))
     else:
-        view.position = Vector3(2.66,1.22,-0.74)
+        player.position = Vector3(2.66,.02,-0.74)
         view.look_at(Vector3(3.87,0.78,-4.03))
+    player.velocity = Vector3.ZERO
     yaw = view.rotation.y
     pitch = view.rotation.x
 
 func toggle_sun() -> void:
     warm = not warm
     sun.visible = warm
-    fill.light_energy = 1.75 if warm else 2.42
+    fill.light_energy = 1.95 if warm else 2.42
     light_button.text = "Güneş: açık" if warm else "Güneş: kapalı"
 
 func toggle_reflection() -> void:
@@ -372,8 +403,11 @@ func apply_quality(on: bool) -> void:
     hdr.ssao_enabled = on and not OS.has_feature("web")
     hdr.glow_enabled = on
     relight.visible = on
+    for lamp in lights:
+        lamp.visible = on
     mirror.intensity = 0.88 if on else 0.66
     var vp := get_viewport()
+    vp.scaling_3d_scale = 0.76 if is_mobile and not on else 1.0
     vp.msaa_3d = Viewport.MSAA_DISABLED
     quality_button.text = "Kalite: üst" if on else "Kalite: hafif"
 
@@ -400,9 +434,9 @@ func setup_interface() -> void:
     ribbon.grow_horizontal = Control.GROW_DIRECTION_BOTH
     ribbon.grow_vertical = Control.GROW_DIRECTION_BEGIN
     ribbon.position.y -= 15
-    ribbon.add_theme_constant_override("separation",7)
+    ribbon.add_theme_constant_override("separation",4)
     angle_button = Button.new()
-    angle_button.text = "Kamera açısı"
+    angle_button.text = "Kamera"
     angle_button.pressed.connect(func(): set_angle((angle+1)%3))
     light_button = Button.new()
     light_button.text = "Güneş: açık"
@@ -413,9 +447,15 @@ func setup_interface() -> void:
     quality_button = Button.new()
     quality_button.text = "Kalite: üst"
     quality_button.pressed.connect(func(): apply_quality(not high_quality))
-    for button: Button in [angle_button, light_button, reflect_button, quality_button]:
-        button.custom_minimum_size = Vector2(85,46)
-        button.add_theme_font_size_override("font_size",14)
+    var buttons: Array[Button] = [angle_button, light_button, reflect_button, quality_button]
+    if OS.has_feature("web"):
+        var versions := Button.new()
+        versions.text = "Sürümler"
+        versions.pressed.connect(func(): JavaScriptBridge.eval("location.assign('surumler.html')"))
+        buttons.append(versions)
+    for button: Button in buttons:
+        button.custom_minimum_size = Vector2(55,44)
+        button.add_theme_font_size_override("font_size",12)
         button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
         ribbon.add_child(button)
     compact = Label.new()
@@ -423,24 +463,97 @@ func setup_interface() -> void:
     compact.add_theme_color_override("font_color",Color("#f5ddac"))
     compact.position = Vector2(20,42)
     root.add_child(compact)
+    if is_mobile:
+        touch_hint = Label.new()
+        touch_hint.text = "✥"
+        root.add_child(touch_hint)
+        touch_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+        touch_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+        touch_hint.position += Vector2(30,-138)
+        touch_hint.add_theme_font_size_override("font_size",36)
+        touch_hint.add_theme_color_override("font_color",Color(1.0,.91,.73,.60))
 
-func _process(delta: float) -> void:
-    measure += delta
-    if measure > 0.65 and is_instance_valid(compact):
-        compact.text = "Godot  ·  %s" % ("Üst kalite" if high_quality else "Hafif kalite")
-        measure = 0.0
+func _process(_delta: float) -> void:
+    compact.text = "Sol taraf: yürü  ·  Sağ taraf: bak" if is_mobile else "WASD: yürü  ·  Fareyi sürükle: bak"
+
+func solid(pos: Vector3, size: Vector3) -> void:
+    var body := StaticBody3D.new()
+    add_child(body)
+    body.position = pos
+    var collider := CollisionShape3D.new()
+    var shape := BoxShape3D.new()
+    shape.size = size
+    collider.shape = shape
+    body.add_child(collider)
+
+func setup_walkway() -> void:
+    # Room and courtyard share a level collision floor; the real doorway stays clear.
+    solid(Vector3(0,-.2,-7.4),Vector3(35,.4,27.2))
+    solid(Vector3(-6.02,1.5,.0),Vector3(.20,3,11.25))
+    solid(Vector3(6.03,1.5,0),Vector3(.24,3,11.25))
+    solid(Vector3(0,1.5,5.62),Vector3(12.2,3,.22))
+    solid(Vector3(1.62,1.5,-5.55),Vector3(8.84,3,.24))
+    solid(Vector3(-6.08,1.5,-5.52),Vector3(.20,3,.25))
+    # Coarse collision for props rather than costly mesh colliders.
+    solid(Vector3(.81,.45,-4.08),Vector3(2.79,.90,1.02))
+    solid(Vector3(.48,.41,-3.1),Vector3(.72,.82,.70))
+    solid(Vector3(3.48,.41,-4.33),Vector3(.72,.82,.70))
+    solid(Vector3(3.69,.25,-3.26),Vector3(.78,.50,.78))
+    solid(Vector3(-1.75,.39,-4.98),Vector3(.91,.78,.55))
+    solid(Vector3(4.78,.35,-4.73),Vector3(.51,.70,.51))
+    solid(Vector3(2.59,.89,-5.09),Vector3(.52,1.78,.57))
+    # Keep the walk within completed, textured geometry.
+    solid(Vector3(-8.63,1.25,.0),Vector3(.18,2.5,11.25))
+    solid(Vector3(-7.4,1.25,4.42),Vector3(2.45,2.5,.18))
+    solid(Vector3(-.5,1.25,-20.03),Vector3(31,2.5,.16))
+    solid(Vector3(-16.49,1.25,-12.66),Vector3(.16,2.5,14.85))
+    solid(Vector3(14.49,1.25,-12.66),Vector3(.16,2.5,14.85))
+    solid(Vector3(-12.57,1.25,-5.18),Vector3(7.9,2.5,.16))
+    solid(Vector3(10.26,1.25,-5.18),Vector3(8.42,2.5,.16))
+
+func _physics_process(delta: float) -> void:
+    var axis := touch_move
+    axis.x += float(Input.is_physical_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_physical_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
+    axis.y += float(Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) - float(Input.is_physical_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))
+    axis = axis.limit_length()
+    var direction := Vector3(axis.x,0.0,axis.y).rotated(Vector3.UP,yaw)
+    var speed := 3.85 if Input.is_key_pressed(KEY_SHIFT) else 2.65
+    player.velocity.x = move_toward(player.velocity.x,direction.x * speed,delta * 18.0)
+    player.velocity.z = move_toward(player.velocity.z,direction.z * speed,delta * 18.0)
+    player.velocity.y = -0.5 if player.is_on_floor() else maxf(-6.0,player.velocity.y - 9.8 * delta)
+    player.move_and_slide()
+
+func _notification(what: int) -> void:
+    if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+        drag_id = -1
+        move_touch = -1
+        touch_move = Vector2.ZERO
 
 func _unhandled_input(event: InputEvent) -> void:
     if not is_instance_valid(view):
         return
     if event is InputEventScreenTouch:
-        if event.pressed and drag_id < 0:
-            drag_id = event.index
-        elif not event.pressed and drag_id == event.index:
+        if event.pressed:
+            if event.position.x < get_viewport().get_visible_rect().size.x*.46 and move_touch < 0:
+                move_touch = event.index
+                touch_origin = event.position
+                if is_instance_valid(touch_hint):
+                    touch_hint.global_position = touch_origin - touch_hint.size/2
+            elif drag_id < 0:
+                drag_id = event.index
+        elif event.index == move_touch:
+            move_touch = -1
+            touch_move = Vector2.ZERO
+        elif event.index == drag_id:
             drag_id = -1
-    elif event is InputEventScreenDrag and event.index == drag_id:
-        turn_camera(event.relative)
-    elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+    elif event is InputEventScreenDrag:
+        if event.index == move_touch:
+            touch_move = ((event.position - touch_origin) / 47.0).limit_length()
+            if touch_move.length() < .14:
+                touch_move = Vector2.ZERO
+        elif event.index == drag_id:
+            turn_camera(event.relative)
+    elif event is InputEventMouseMotion and not is_mobile and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
         turn_camera(event.relative)
     elif event is InputEventKey and event.pressed and not event.echo:
         if event.keycode == KEY_1: set_angle(0)
