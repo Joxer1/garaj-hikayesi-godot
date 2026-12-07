@@ -55,7 +55,7 @@ export class GarageRoom {
     this.ctx.acceptWebSocket(ws);
     const reject=(message)=>{
       this.send(ws,{kind:"error",message});
-      ws.close(1008,"Room unavailable");
+      ws.close(1008,message);
       return new Response(null,{status:101,webSocket:client});
     };
     if (create && host) return reject("Oda oluşturulamadı, tekrar dene.");
@@ -106,7 +106,7 @@ export class GarageRoom {
     if (p.id===1) {
       for(const [other] of this.participants()) if(other!==ws) {
         this.send(other,{kind:"error",message:"Oda sahibi bağlantıyı kapattı."});
-        try { other.close(1001,"Host disconnected"); } catch {}
+        try { other.close(1001,"Oda sahibi bağlantıyı kapattı."); } catch {}
       }
     } else this.lobby(ws);
   }
