@@ -1,0 +1,352 @@
+extends Node3D
+
+const ASSET = "res://assets/"
+var view: Camera3D
+var sun: DirectionalLight3D
+var fill: OmniLight3D
+var mirror: ReflectionProbe
+var concrete: ORMMaterial3D
+var hdr: Environment
+var compact: Label
+var angle := 0
+var warm := true
+var shine := true
+var measure := 0.0
+var yaw := 0.0
+var pitch := 0.0
+var drag_id := -1
+var angle_button: Button
+var light_button: Button
+var reflect_button: Button
+
+func _ready() -> void:
+    Engine.max_fps = 60
+    build_lighting()
+    build_room()
+    setup_camera()
+    setup_interface()
+    if "--capture" in OS.get_cmdline_user_args():
+        await get_tree().create_timer(1.7).timeout
+        var img := get_viewport().get_texture().get_image()
+        if img and not img.is_empty():
+            img.save_png("user://garaj-lab.png")
+        get_tree().quit()
+
+func simple(tint: Color, rough: float = 0.78, metal: float = 0.0) -> StandardMaterial3D:
+    var m := StandardMaterial3D.new()
+    m.albedo_color = tint
+    m.roughness = rough
+    m.metallic = metal
+    return m
+
+func orm(stem: String, tile: Vector3, depth: float, spectrum: Color = Color.WHITE, metallic: float = 0.0, color_asset: String = "") -> ORMMaterial3D:
+    var m := ORMMaterial3D.new()
+    m.albedo_color = spectrum
+    m.albedo_texture = load(ASSET + (stem + "Color" if color_asset.is_empty() else color_asset) + ".jpg")
+    m.orm_texture = load(ASSET + stem + "ORM.png")
+    m.normal_enabled = true
+    m.normal_texture = load(ASSET + stem + "Normal.jpg")
+    m.normal_scale = depth
+    m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+    m.uv1_scale = tile
+    # Adjust metallic behavior via the ORM asset; use specular on concrete initially.
+    m.metallic_specular = 0.64 if metallic > 0.0 else 0.42
+    return m
+
+func box(title: String, pos: Vector3, dim: Vector3, mat: Material, caster: bool = true) -> MeshInstance3D:
+    var o := MeshInstance3D.new()
+    var mesh := BoxMesh.new()
+    mesh.size = dim
+    o.mesh = mesh
+    o.material_override = mat
+    o.name = title
+    o.position = pos
+    if not caster:
+        o.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    add_child(o)
+    return o
+
+func finish_panel(name_: String, pos: Vector3, dim: Vector3, mat: Material) -> void:
+    box(name_, pos, dim, mat)
+
+func build_lighting() -> void:
+    var world := WorldEnvironment.new()
+    hdr = Environment.new()
+    hdr.background_mode = Environment.BG_SKY
+    var panorama := PanoramaSkyMaterial.new()
+    panorama.panorama = preload("res://assets/sunset.hdr")
+    panorama.energy_multiplier = 0.83
+    var sky := Sky.new()
+    sky.sky_material = panorama
+    sky.radiance_size = Sky.RADIANCE_SIZE_128
+    hdr.sky = sky
+    hdr.sky_rotation = Vector3(0, deg_to_rad(24), 0)
+    hdr.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+    hdr.ambient_light_color = Color("#eac6a8")
+    hdr.ambient_light_energy = 0.43
+    hdr.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+    hdr.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+    hdr.tonemap_exposure = 1.05
+    world.environment = hdr
+    add_child(world)
+
+    sun = DirectionalLight3D.new()
+    sun.name = "Akşam güneşi"
+    sun.rotation_degrees = Vector3(-24, 68, 0)
+    sun.light_color = Color("#ffbf79")
+    sun.light_energy = 1.85
+    sun.shadow_enabled = true
+    sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+    sun.directional_shadow_max_distance = 30.0
+    sun.shadow_bias = 0.035
+    sun.shadow_normal_bias = 0.65
+    add_child(sun)
+
+    fill = OmniLight3D.new()
+    fill.name = "Galeri armatür ışığı"
+    fill.position = Vector3(0.3, 2.6, -0.9)
+    fill.light_color = Color("#ffbc78")
+    fill.light_energy = 1.75
+    fill.omni_range = 9.0
+    fill.omni_attenuation = 1.3
+    add_child(fill)
+
+    mirror = ReflectionProbe.new()
+    mirror.name = "Bir kez hesaplanan içeriden yansıma"
+    mirror.position = Vector3(0.0, 1.05, 0.0)
+    mirror.size = Vector3(12.5, 4.4, 11.8)
+    mirror.box_projection = true
+    mirror.interior = true
+    mirror.intensity = 0.86
+    mirror.enable_shadows = true
+    mirror.update_mode = ReflectionProbe.UPDATE_ONCE
+    add_child(mirror)
+
+func build_room() -> void:
+    concrete = orm("Floor",Vector3(2.3,2.3,2.3),0.69,Color("#faeee3"),0.13)
+    var dark := simple(Color("#302c24"),0.42,0.65)
+    dark.albedo_texture = preload("res://assets/IronColor.jpg")
+    dark.albedo_color = Color("#f8eee5")
+    var wood := orm("Wood",Vector3(1.46,1.15,1.0),0.46)
+    var ceiling := orm("Wood",Vector3(3.2,3.2,3.2),0.30,Color("#9c7958"))
+    var wall := orm("Wall",Vector3(3.3,1,1),0.43)
+    var worn := orm("Wall",Vector3(3.3,1,1),0.55,Color.WHITE,0.0,"WallSkirtColor")
+    var plaster := simple(Color("#625341"))
+    var ochre := simple(Color("#ad691d"),0.7)
+    var glass := ShaderMaterial.new()
+    glass.shader = preload("res://glass.gdshader")
+    var lamp_skin := simple(Color("#ffc27b"),0.18)
+    lamp_skin.emission_enabled = true
+    lamp_skin.emission = Color("#ff9c4d")
+    lamp_skin.emission_energy_multiplier = 2.3
+    var tube := simple(Color("#ffe7ba"),0.15)
+    tube.emission_enabled = true
+    tube.emission = Color("#ffbd79")
+    tube.emission_energy_multiplier = 3.0
+    var accent := simple(Color("#c08d47"),0.52,0.23)
+
+    box("Zemin beton",Vector3(0,-0.1,0),Vector3(12.1,0.2,11.25),concrete,false)
+    box("Dış zemin",Vector3(-1,-0.17,-12.6),Vector3(31.0,0.2,14.9),simple(Color("#78715a")),false)
+    box("Tavan kaplaması",Vector3(0,3.84,0),Vector3(12.4,0.16,11.5),ceiling)
+    for i in range(5):
+        box("Tavan kiriş",Vector3(0,3.64,-5.05+i*2.50),Vector3(12.25,0.20,0.20),dark)
+    for i in range(12):
+        box("Tavan pervaz",Vector3(-5.57+i*1.01,3.745,0),Vector3(0.045,0.044,11.32),wood,false)
+    for z: float in [-3.3, 0.15, 3.15]:
+        for x: float in [-2.65, 2.50]:
+            box("Sarkıt gövde",Vector3(x,3.42,z),Vector3(1.36,0.10,0.28),dark)
+            for j: float in [-0.42, 0.42]:
+                box("Askı demiri",Vector3(x+j,3.55,z),Vector3(0.028,0.23,0.028),dark,false)
+            box("Lamba kapağı",Vector3(x,3.357,z),Vector3(1.27,0.045,0.21),lamp_skin,false)
+            for j: float in [-0.053, 0.053]:
+                box("Floresan tüp",Vector3(x,3.328,z+j),Vector3(1.18,0.025,0.034),tube,false)
+
+    # Backwall right of opening, and side wall. Split lower wear is masked in the texture.
+    box("Arka yeşil sıva",Vector3(1.62,2.40,-5.55),Vector3(8.84,2.97,0.24),wall)
+    box("Arka aşınmış sıva",Vector3(1.62,0.425,-5.55),Vector3(8.84,0.85,0.24),worn)
+    box("Sağ yeşil sıva",Vector3(6.03,2.40,0),Vector3(0.24,2.97,11.25),wall)
+    box("Sağ aşınmış sıva",Vector3(6.03,0.425,0),Vector3(0.24,0.85,11.25),worn)
+    box("Sarı şerit arka",Vector3(1.62,0.896,-5.41),Vector3(8.84,0.10,0.032),ochre,false)
+    box("Sarı şerit sağ",Vector3(5.895,0.896,0),Vector3(0.034,0.10,11.25),ochre,false)
+    box("Kamera arkası",Vector3(0,1.90,5.62),Vector3(12.2,3.80,0.22),wall)
+    box("Beton süpürgelik",Vector3(1.62,0.065,-5.387),Vector3(8.84,0.13,0.070),plaster)
+    box("Beton süpürgelik",Vector3(5.871,0.065,0),Vector3(0.072,0.13,11.25),plaster)
+
+    # Long, sightline-clear side glazing: mullions cast real sunlight shadows, panes don't.
+    box("Pencere kaide",Vector3(-6.02,0.21,0),Vector3(0.22,0.42,11.22),plaster)
+    box("Üst taşıyıcı",Vector3(-6.02,3.65,0),Vector3(0.26,0.34,11.24),dark)
+    for i in range(11):
+        box("Cam dikme",Vector3(-6.01,1.94,-5.59+i*1.12),Vector3(0.17,3.16,0.075),dark)
+    for y: float in [0.47,1.47,2.36,3.48]:
+        box("Cam yatay",Vector3(-6.00,y,0),Vector3(0.14,0.050,11.18),dark)
+    box("Şeffaf cam",Vector3(-6.025,1.95,0),Vector3(0.014,3.00,11.14),glass,false)
+    for x: float in [-5.92,-2.85]:
+        box("Kapı çelik kılavuz",Vector3(x,1.89,-5.50),Vector3(0.17,3.75,0.23),dark)
+    box("Kepenk kutusu",Vector3(-4.37,3.57,-5.52),Vector3(3.18,0.47,0.23),ceiling)
+    for y: float in [2.63,3.21]:
+        box("Kapı üst cam kayıt",Vector3(-4.37,y,-5.52),Vector3(3.16,0.09,0.18),dark)
+    for x: float in [-5.21,-4.38,-3.57]:
+        box("Kapı cam dikme",Vector3(x,2.922,-5.52),Vector3(0.068,0.54,0.13),dark)
+    box("Kapı üst cam",Vector3(-4.37,2.922,-5.535),Vector3(3.05,0.52,0.015),glass,false)
+    box("Giriş eşik",Vector3(-4.37,0.008,-5.50),Vector3(3.05,0.018,0.30),dark,false)
+    box("Zemin ızgarası",Vector3(-0.85,0.006,3.92),Vector3(5.85,0.014,0.17),dark,false)
+    for i in range(38):
+        box("Izgara dişi",Vector3(-3.67+i*0.151,0.018,3.92),Vector3(0.037,0.015,0.151),accent,false)
+
+    # Minimal scale objects, deliberately no cars, NPCs or gameplay.
+    var rug := simple(Color("#655039"),0.97)
+    box("Halı",Vector3(3.4,0.015,-3.83),Vector3(3.4,0.026,2.53),rug,false)
+    for i in range(15):
+        box("Halı dokuma çizgisi",Vector3(1.83+i*0.224,0.03,-3.83),Vector3(0.033,0.003,2.48),ochre,false)
+    box("Ahşap banko",Vector3(0.81,0.45,-4.08),Vector3(2.66,0.90,0.90),wood)
+    box("Banko üst tablası",Vector3(0.81,0.95,-4.08),Vector3(2.79,0.11,1.02),wood)
+    box("Banko taban",Vector3(0.81,0.075,-3.605),Vector3(2.58,0.14,0.045),dark)
+    for x: float in [-0.45,0.79,2.06]:
+        box("Banko köşe profili",Vector3(x,0.435,-3.61),Vector3(0.043,0.83,0.036),dark)
+    var ivory := simple(Color("#b8a788"),0.53)
+    var off_screen := simple(Color("#252e24"),0.19,0.08)
+    box("CRT gövde",Vector3(1.47,1.19,-4.24),Vector3(0.43,0.37,0.37),ivory)
+    box("CRT ekran",Vector3(1.47,1.21,-4.045),Vector3(0.35,0.256,0.021),off_screen)
+    box("Retro klavye",Vector3(1.47,1.028,-3.92),Vector3(0.40,0.043,0.16),ivory)
+    box("Dosya dolabı",Vector3(2.59,0.89,-5.09),Vector3(0.52,1.78,0.57),dark)
+    for i in range(4):
+        box("Dosya kulbu",Vector3(2.59,0.27+i*0.41,-4.777),Vector3(0.13,0.033,0.037),accent)
+    box("Tabela kenar",Vector3(0.80,2.43,-5.391),Vector3(1.84,0.92,0.055),accent)
+    box("Tabela yüzü",Vector3(0.8,2.43,-5.352),Vector3(1.76,0.84,0.046),simple(Color("#242923"),0.56))
+    var brand := Label3D.new()
+    brand.text = "GARAJ\nHİKÂYESİ"
+    brand.font_size = 75
+    brand.pixel_size = 0.0045
+    brand.modulate = Color("#ead4a5")
+    brand.outline_size = 0
+    brand.position = Vector3(0.8,2.43,-5.317)
+    add_child(brand)
+    prop("res://assets/chair.glb",Vector3(0.1,0,-3.08),0.88,165.0)
+    prop("res://assets/chair.glb",Vector3(3.54,0,-4.23),0.90,0.0)
+    prop("res://assets/plant.glb",Vector3(4.45,0,-4.49),1.30,0.0)
+    box("Sehpa",Vector3(3.67,0.35,-3.48),Vector3(0.83,0.08,0.54),wood)
+    for x: float in [3.32,4.02]:
+        for z: float in [-3.69,-3.27]:
+            box("Sehpa ayağı",Vector3(x,0.16,z),Vector3(0.034,0.32,0.034),dark)
+
+func prop(path: String, pos: Vector3, height: float, rotate: float) -> void:
+    var packed := load(path) as PackedScene
+    if packed == null:
+        return
+    var object := packed.instantiate() as Node3D
+    add_child(object)
+    var bounds := AABB()
+    var set := false
+    for child: MeshInstance3D in object.find_children("*","MeshInstance3D",true,false):
+        var b := (object.global_transform.affine_inverse() * child.global_transform) * child.get_aabb()
+        bounds = bounds.merge(b) if set else b
+        set = true
+    if not set or bounds.size.y < .0001:
+        return
+    var factor := height / bounds.size.y
+    object.scale = Vector3.ONE * factor
+    object.rotation_degrees.y = rotate
+    object.position = pos - Vector3(0,bounds.position.y*factor,0)
+
+func setup_camera() -> void:
+    view = Camera3D.new()
+    view.near = 0.14
+    view.far = 75.0
+    view.fov = 62.0
+    add_child(view)
+    set_angle(0)
+
+func set_angle(index: int) -> void:
+    angle = index
+    if index == 0:
+        view.position = Vector3(-0.40,1.48,5.03)
+        view.look_at(Vector3(-1.45,1.43,-4.10))
+    else:
+        view.position = Vector3(-3.10,1.18,2.77)
+        view.look_at(Vector3(0.8,1.02,-3.86))
+    yaw = view.rotation.y
+    pitch = view.rotation.x
+
+func toggle_sun() -> void:
+    warm = not warm
+    sun.visible = warm
+    fill.light_energy = 1.75 if warm else 2.42
+    light_button.text = "Güneş: açık" if warm else "Güneş: kapalı"
+
+func toggle_reflection() -> void:
+    shine = not shine
+    mirror.visible = shine
+    hdr.reflected_light_source = Environment.REFLECTION_SOURCE_SKY if shine else Environment.REFLECTION_SOURCE_DISABLED
+    reflect_button.text = "Yansıma: açık" if shine else "Yansıma: kapalı"
+
+func setup_interface() -> void:
+    var plane := CanvasLayer.new()
+    add_child(plane)
+    var root := Control.new()
+    plane.add_child(root)
+    root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    var theme_override := Theme.new()
+    theme_override.default_font_size = 17
+    root.theme = theme_override
+    var title := Label.new()
+    title.text = "GARAJ HİKÂYESİ  /  GÖRSEL TEST"
+    title.position = Vector2(20,14)
+    title.add_theme_font_size_override("font_size",17)
+    title.add_theme_color_override("font_color",Color("#fff0d4"))
+    title.add_theme_color_override("font_shadow_color",Color("#120d08"))
+    root.add_child(title)
+    var ribbon := HBoxContainer.new()
+    root.add_child(ribbon)
+    ribbon.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+    ribbon.grow_horizontal = Control.GROW_DIRECTION_BOTH
+    ribbon.grow_vertical = Control.GROW_DIRECTION_BEGIN
+    ribbon.position.y -= 15
+    ribbon.add_theme_constant_override("separation",7)
+    angle_button = Button.new()
+    angle_button.text = "Kamera açısı"
+    angle_button.pressed.connect(func(): set_angle(1-angle))
+    light_button = Button.new()
+    light_button.text = "Güneş: açık"
+    light_button.pressed.connect(toggle_sun)
+    reflect_button = Button.new()
+    reflect_button.text = "Yansıma: açık"
+    reflect_button.pressed.connect(toggle_reflection)
+    for button: Button in [angle_button, light_button, reflect_button]:
+        button.custom_minimum_size = Vector2(104,46)
+        button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+        ribbon.add_child(button)
+    compact = Label.new()
+    compact.add_theme_font_size_override("font_size",13)
+    compact.add_theme_color_override("font_color",Color("#f5ddac"))
+    compact.position = Vector2(20,42)
+    root.add_child(compact)
+
+func _process(delta: float) -> void:
+    measure += delta
+    if measure > 0.65 and is_instance_valid(compact):
+        compact.text = "Godot  ·  %d FPS" % Engine.get_frames_per_second()
+        measure = 0.0
+
+func _unhandled_input(event: InputEvent) -> void:
+    if not is_instance_valid(view):
+        return
+    if event is InputEventScreenTouch:
+        if event.pressed and drag_id < 0:
+            drag_id = event.index
+        elif not event.pressed and drag_id == event.index:
+            drag_id = -1
+    elif event is InputEventScreenDrag and event.index == drag_id:
+        turn_camera(event.relative)
+    elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+        turn_camera(event.relative)
+    elif event is InputEventKey and event.pressed and not event.echo:
+        if event.keycode == KEY_1: set_angle(0)
+        if event.keycode == KEY_2: set_angle(1)
+        if event.keycode == KEY_R: toggle_reflection()
+        if event.keycode == KEY_L: toggle_sun()
+
+func turn_camera(delta: Vector2) -> void:
+    yaw -= delta.x * 0.0028
+    pitch = clampf(pitch - delta.y * 0.0028,-0.60,0.52)
+    view.rotation = Vector3(pitch,yaw,0)
