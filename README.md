@@ -51,3 +51,9 @@ Deniz, Emir, Selin ve Aras. İlk ekranda sürükleyerek modeli döndür; karakte
 [Poly Haven Marble 01](https://polyhaven.com/a/marble_01) (CC0) kullanıldı. 1536 piksel renk, 1024 piksel normal ve 512 piksel birleşik AO/pürüzlülük dokusu tek yüzeyde çalışır. Metal olmayan mermer ile daha mat derzler ayrı yansıma davranışına sahip. **Üst kalite**: kutu düzeltmeli, tek seferlik mekân yansıması; **Hafif kalite**: sahneyi yeniden çizmeden çatı/pencere ışıkları ve mevcut gökyüzü yansıması. Hareketli karakterler statik yansımaya dahil değildir. Gezinirken **4** zemine bakan sabit açıyı açar.
 
 Tarayıcı, ilk başarılı indirmeden sonra sıkıştırılmış Godot motorunu ve en fazla üç sahne sürümünü kendi önbelleğinde tutar. Bir sonraki açılışta dosya tekrardan gerekmez; yeni sürümde yalnız değişen paket indirilir. Tarayıcı depolamayı kapatmış veya temizlemişse normal indirme kullanılır. HTML/PWA çevrimdışı desteği vaat edilmez.
+
+## 0.4.2 · Kıyafetler, ızgara ve seçim akıcılığı
+Dört yeni [MakeHuman CC0](https://www.makehumancommunity.org/about/license.html) kıyafet: kıyafet renkleri en fazla 1536 piksel, normal haritaları 768 piksel. Her kıyafet aynı oyuncu rigine ağırlıklandırılır; ayrı kumaş fiziği, ek iskelet veya animasyon yoktur. Örtülen beden bölgeleri kırpıldı, kumaşa az boşluk verildi ve dar eteğin ayak adımı sınırlandı. Dört model bir kez hazırlanır; seçimde yalnız etkin gövde görünür ve animasyon oynatır.
+Eski sarı çizgiler yerine 12 gözlü gömülü döküm drenaj eklendi; geometri tek ağda birleştirildi. [Poly Haven Metal Plate 02](https://polyhaven.com/a/metal_plate_02) CC0 doku kullanıldı.
+
+Duvarlar [Plastered Wall 04](https://polyhaven.com/a/plastered_wall_04) ile dünya ölçüsünde kaplandı. Kirişler ve cam profilleri aşınmış metal dokusuna sahip; cam fitilleri ayrı tek ağda. [Mounted Fluorescent Lights](https://polyhaven.com/a/mounted_fluorescent_lights) CC0 modellerinden tek varyant kullanılır; ek gerçek zamanlı gölge açılmadı.

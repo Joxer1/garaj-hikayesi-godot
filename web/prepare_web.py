@@ -22,33 +22,51 @@ index=index.replace("\x22en\x22", "\x22tr\x22", 1).replace("index.",stem+".").re
 # bytes; restore the WebAssembly response type locally without server settings.
 loader=f"""<script>
 const fetchAsset = window.fetch.bind(window);
-window.fetch = async (request, options) => {{
- const url = new URL(typeof request === 'string' || request instanceof URL ? request : request.url, location.href);
- const wasm = url.pathname.endsWith('/{stem}.wasm');
- if (url.origin !== location.origin || (!wasm && !url.pathname.endsWith('/{stem}.pck'))) return fetchAsset(request, options);
- // Reuse the exact same engine build across releases when its bytes match.
- url.pathname = wasm && {str(reuse_engine).lower()} ? url.pathname.replace('/{stem}.wasm', '/v0-2-0.wasm.gz') : url.pathname + '.gz';
- url.search = ''; // Assets are immutable by filename, not by launch query.
+async function getVersioned(url, options) {{
  let cache = null;
  let response = null;
  try {{
    cache = await globalThis.caches?.open('garaj-hikayesi-godot-builds-v1');
    if (cache) response = await cache.match(url.href);
- }} catch (_) {{ cache = null; }} // Private mode or storage disabled: use network.
- if (!response) {{
-   response = await fetchAsset(url.href, options);
-   if (cache && response.ok && response.body) {{
-     cache.put(url.href, response.clone()).then(async () => {{
-       // Keep up to three distinct scene versions; preserve the shared engine.
-       const keys = (await cache.keys()).filter(k => new URL(k.url).pathname.endsWith('.pck.gz'));
-       const older = keys.filter(k => k.url !== url.href);
-       if (keys.length > 3) await Promise.all(older.slice(0,keys.length-3).map(k => cache.delete(k)));
-     }}).catch(() => {{}}); // Full disk must never prevent playing.
-   }}
- }}
+ }} catch (_) {{ cache = null; }}
+ if (response) return response;
+ response = await fetchAsset(url.href, options);
  if (!response.ok || !response.body) throw new Error('Godot dosyası alınamadı (' + response.status + ').');
+ if (cache) {{
+   const raw = await response.blob();
+   response = new Response(raw);
+   cache.put(url.href, new Response(raw)).then(async () => {{
+     const names = (await cache.keys()).map(k => k.url).filter(k => k.includes('.pck.gz'));
+     const versionPath = k => k.replace(/\.part[0-9]+$/, '');
+     const old = [...new Set(names.map(versionPath))].filter(k => k !== versionPath(url.href));
+     const keep = url.pathname.includes('.pck.gz') ? 2 : 3;
+     if (old.length > keep) {{
+       const remove = old.slice(0,old.length-keep);
+       await Promise.all(names.filter(k => remove.includes(versionPath(k))).map(k => cache.delete(k)));
+     }}
+   }}).catch(() => {{}});
+ }}
+ return response;
+}}
+window.fetch = async (request, options) => {{
+ const url = new URL(typeof request === 'string' || request instanceof URL ? request : request.url, location.href);
+ const wasm = url.pathname.endsWith('/{stem}.wasm');
+ if (url.origin !== location.origin || (!wasm && !url.pathname.endsWith('/{stem}.pck'))) return fetchAsset(request, options);
+ url.pathname = wasm && {str(reuse_engine).lower()} ? url.pathname.replace('/{stem}.wasm', '/v0-2-0.wasm.gz') : url.pathname + '.gz';
+ url.search = '';
  if (!globalThis.DecompressionStream) throw new Error('Güncel Chrome, Firefox veya Safari kullanın.');
- return new Response(response.body.pipeThrough(new DecompressionStream('gzip')), {{headers:{{'Content-Type':wasm ? 'application/wasm' : 'application/octet-stream'}}}});
+ let body;
+ if (wasm) {{
+   body = (await getVersioned(url, options)).body;
+ }} else {{
+   const parts = await Promise.all([0,1].map(async part => {{
+     const target = new URL(url.href);
+     target.pathname += '.part' + part;
+     return (await getVersioned(target, options)).blob();
+   }}));
+   body = new Blob(parts).stream();
+ }}
+ return new Response(body.pipeThrough(new DecompressionStream('gzip')), {{headers:{{'Content-Type':wasm ? 'application/wasm' : 'application/octet-stream'}}}});
 }};
 </script>"""
 assert f'src="{stem}.js"' in index and f'"executable":"{stem}"' in index
@@ -64,5 +82,11 @@ for f in src.glob("index.*"):
   with f.open("rb") as r, (dst/(stem+suffix+".gz")).open("wb") as out:
    with gzip.GzipFile(filename="",mode="wb",fileobj=out,mtime=0,compresslevel=6) as w: shutil.copyfileobj(r,w)
  else: shutil.copyfile(f,dst/(stem+suffix))
+packed = dst/(stem+".pck.gz")
+with packed.open("rb") as source:
+ length = (packed.stat().st_size+1)//2
+ for part in range(2):
+  (dst/(stem+".pck.gz.part"+str(part))).write_bytes(source.read(length))
+packed.unlink()
 (dst/"index.html").write_text(index)
 (dst/"surumler.html").write_text((Path(__file__).parent/"versions.html").read_text().replace("{{CURRENT}}",html.escape(version)).replace("{{ENTRY}}",stem+".html"))

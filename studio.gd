@@ -31,7 +31,13 @@ var lights: Array[SpotLight3D] = []
 
 const AVATAR_NAMES = ["Deniz", "Emir", "Selin", "Aras"]
 const AVATAR_HEIGHTS = [1.67, 1.78, 1.64, 1.76]
-const AVATAR_COPY = ["Kısa saç · Günlük kıyafet", "İş tulumu · Atölye", "At kuyruğu · Günlük kıyafet", "Kıvırcık saç · Günlük kıyafet"]
+const AVATAR_COPY = ["Çizgili bluz · Koyu etek", "Koyu takım · Gömlek ve kravat", "Spor üst · Koyu pantolon", "Bordo gömlek · Kot"]
+const AVATAR_SCENES = [
+    preload("res://assets/Deniz.glb"), preload("res://assets/Emir.glb"),
+    preload("res://assets/Selin.glb"), preload("res://assets/Aras.glb")
+]
+var avatar_pool: Array[Node3D] = []
+var avatar_animators: Array[AnimationPlayer] = []
 const PLAYER_PREFS = "user://avatar.cfg"
 var selected_avatar := 0
 var choosing := false
@@ -104,7 +110,25 @@ func box(title: String, pos: Vector3, dim: Vector3, mat: Material, caster: bool 
     return o
 
 func finish_panel(name_: String, pos: Vector3, dim: Vector3, mat: Material) -> void:
-    box(name_, pos, dim, mat)
+    var object := box(name_,pos,dim,mat)
+    var arrays := object.mesh.surface_get_arrays(0)
+    var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+    var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+    var uvs := PackedVector2Array()
+    uvs.resize(points.size())
+    for i in range(points.size()):
+        var v := points[i] + pos
+        var n := normals[i]
+        if absf(n.z) > .9:
+            uvs[i] = Vector2(v.x * signf(n.z), -v.y)/2.1
+        elif absf(n.x) > .9:
+            uvs[i] = Vector2(-v.z * signf(n.x), -v.y)/2.1
+        else:
+            uvs[i] = Vector2(v.x, v.z * signf(n.y))/1.8
+    arrays[Mesh.ARRAY_TEX_UV] = uvs
+    var panel := ArrayMesh.new()
+    panel.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+    object.mesh = panel
 
 func build_lighting() -> void:
     var world := WorldEnvironment.new()
@@ -120,7 +144,7 @@ func build_lighting() -> void:
     hdr.sky_rotation = Vector3(0, deg_to_rad(24), 0)
     hdr.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
     hdr.ambient_light_color = Color("#eac6a8")
-    hdr.ambient_light_energy = 0.43
+    hdr.ambient_light_energy = 0.44
     hdr.adjustment_enabled = true
     hdr.adjustment_contrast = 1.07
     hdr.adjustment_saturation = 0.93
@@ -129,7 +153,7 @@ func build_lighting() -> void:
     hdr.tonemap_exposure = 1.0
     hdr.glow_intensity = 0.39
     hdr.glow_strength = 0.75
-    hdr.glow_bloom = 0.055
+    hdr.glow_bloom = 0.034
     hdr.glow_hdr_threshold = 1.18
     hdr.ssao_radius = 1.1
     hdr.ssao_intensity = 1.38
@@ -200,70 +224,71 @@ func build_room() -> void:
     dark.albedo_texture = preload("res://assets/IronColor.jpg")
     dark.albedo_color = Color("#f8eee5")
     var wood := orm("Wood",Vector3(1.46,1.15,1.0),0.46)
-    var ceiling := orm("Wood",Vector3(3.2,3.2,3.2),0.30,Color("#9c7958"))
-    var wall := orm("StudioWall",Vector3(2.6,1.45,1),0.88,Color("#889078"))
-    var worn := orm("StudioWall",Vector3(2.6,0.5,1),0.92,Color("#656c54"))
+    var ceiling := orm("Wood",Vector3(1.05,1.85,1),.48,Color("#94a2ad"))
+    var wall := orm("GalleryPlaster",Vector3.ONE,.44,Color("#d4d2ca"))
+    var worn := orm("GalleryPlaster",Vector3.ONE,.49,Color("#788486"))
+    var steel := orm("DrainIron",Vector3(.95,.95,1),.45,Color("#757f83"),.53)
+    steel.metallic = .55
     var plaster := simple(Color("#625341"))
-    var ochre := simple(Color("#ad691d"),0.7)
     var glass := ShaderMaterial.new()
     glass.shader = preload("res://quality_glass.gdshader")
-    var lamp_skin := simple(Color("#ffc27b"),0.18)
-    lamp_skin.emission_enabled = true
-    lamp_skin.emission = Color("#ff9c4d")
-    lamp_skin.emission_energy_multiplier = 2.3
-    var tube := simple(Color("#ffe7ba"),0.15)
-    tube.emission_enabled = true
-    tube.emission = Color("#ffbd79")
-    tube.emission_energy_multiplier = 3.8
-    var accent := simple(Color("#c08d47"),0.52,0.23)
-
-    # One draw and no grout geometry or second render camera for reflections.
-    var slab := PlaneMesh.new()
-    slab.size = Vector2(12.1,11.25)
-    var slab_instance := MeshInstance3D.new()
-    slab_instance.name = "Cilalı mermer fayans"
-    slab_instance.mesh = slab
-    slab_instance.material_override = gallery_tile
-    slab_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-    add_child(slab_instance)
+    build_tile_and_drain()
     var paving := orm("Paving",Vector3(7.2,5.4,1),0.66,Color("#b5a797"))
     box("Dış taş zemin",Vector3(-1,-0.17,-12.6),Vector3(31.0,0.20,14.9),paving,false)
     box("Sol taş geçit",Vector3(-7.47,-0.16,-1.80),Vector3(2.52,0.19,12.50),paving,false)
     for i in range(6):
         box("Beton dış bordür",Vector3(-7.92,0.012,-5.45+i*1.55),Vector3(0.17,0.18,1.52),plaster)
-    box("Tavan kaplaması",Vector3(0,3.84,0),Vector3(12.4,0.16,11.5),ceiling)
+    finish_panel("Tavan kaplaması",Vector3(0,3.84,0),Vector3(12.4,0.16,11.5),ceiling)
     for i in range(5):
-        box("Tavan kiriş",Vector3(0,3.64,-5.05+i*2.50),Vector3(12.25,0.20,0.20),dark)
+        var bz := -5.05+i*2.50
+        finish_panel("Çelik kiriş gövdesi",Vector3(0,3.644,bz),Vector3(12.25,.16,.105),steel)
+        box("Çelik başlık üst",Vector3(0,3.737,bz),Vector3(12.25,.029,.22),steel)
+        box("Çelik başlık alt",Vector3(0,3.550,bz),Vector3(12.25,.031,.22),steel)
     for i in range(12):
-        box("Tavan pervaz",Vector3(-5.57+i*1.01,3.745,0),Vector3(0.045,0.044,11.32),wood,false)
-    for z: float in [-3.3, 0.15, 3.15]:
+        box("Tavan birleşimi",Vector3(-5.57+i*1.01,3.742,0),Vector3(.021,.014,11.32),dark,false)
+    for z: float in [-3.3, .15, 3.15]:
         for x: float in [-2.65, 2.50]:
-            box("Sarkıt gövde",Vector3(x,3.42,z),Vector3(1.36,0.10,0.28),dark)
-            for j: float in [-0.42, 0.42]:
-                box("Askı demiri",Vector3(x+j,3.55,z),Vector3(0.028,0.23,0.028),dark,false)
-            box("Lamba kapağı",Vector3(x,3.357,z),Vector3(1.27,0.045,0.21),lamp_skin,false)
-            for j: float in [-0.053, 0.053]:
-                box("Floresan tüp",Vector3(x,3.328,z+j),Vector3(1.18,0.025,0.034),tube,false)
+            box("Armatür çelik askısı",Vector3(x,3.529,z),Vector3(1.38,.085,.13),steel,false)
+            prop("res://assets/CeilingFixture.glb",Vector3(x,3.437,z),.053,0.0,"_d")
 
     # Backwall right of opening, and side wall. Split lower wear is masked in the texture.
-    box("Arka yeşil sıva",Vector3(1.62,2.40,-5.55),Vector3(8.84,2.97,0.24),wall)
-    box("Arka aşınmış sıva",Vector3(1.62,0.425,-5.55),Vector3(8.84,0.85,0.24),worn)
-    box("Sağ yeşil sıva",Vector3(6.03,2.40,0),Vector3(0.24,2.97,11.25),wall)
-    box("Sağ aşınmış sıva",Vector3(6.03,0.425,0),Vector3(0.24,0.85,11.25),worn)
-    box("Sarı şerit arka",Vector3(1.62,0.896,-5.41),Vector3(8.84,0.10,0.032),ochre,false)
-    box("Sarı şerit sağ",Vector3(5.895,0.896,0),Vector3(0.034,0.10,11.25),ochre,false)
-    box("Kamera arkası",Vector3(0,1.90,5.62),Vector3(12.2,3.80,0.22),wall)
+    finish_panel("Arka açık sıva",Vector3(1.62,2.40,-5.55),Vector3(8.84,2.97,0.24),wall)
+    finish_panel("Arka gri alt duvar",Vector3(1.62,0.425,-5.55),Vector3(8.84,0.85,0.24),worn)
+    finish_panel("Sağ açık sıva",Vector3(6.03,2.40,0),Vector3(0.24,2.97,11.25),wall)
+    finish_panel("Sağ gri alt duvar",Vector3(6.03,0.425,0),Vector3(0.24,0.85,11.25),worn)
+    box("Mat metal geçiş profili",Vector3(1.62,.854,-5.408),Vector3(8.84,.027,.022),steel,false)
+    box("Mat metal yan geçiş profili",Vector3(5.895,.854,0),Vector3(.022,.027,11.25),steel,false)
+    finish_panel("Giriş arkası sıva",Vector3(0,1.90,5.62),Vector3(12.2,3.80,0.22),wall)
     box("Beton süpürgelik",Vector3(1.62,0.065,-5.387),Vector3(8.84,0.13,0.070),plaster)
     box("Beton süpürgelik",Vector3(5.871,0.065,0),Vector3(0.072,0.13,11.25),plaster)
 
     # Long, sightline-clear side glazing: mullions cast real sunlight shadows, panes don't.
     box("Pencere kaide",Vector3(-6.02,0.21,0),Vector3(0.22,0.42,11.22),plaster)
     box("Üst taşıyıcı",Vector3(-6.02,3.65,0),Vector3(0.26,0.34,11.24),dark)
+    var window_profiles := SurfaceTool.new()
+    window_profiles.begin(Mesh.PRIMITIVE_TRIANGLES)
+    var gaskets := SurfaceTool.new()
+    gaskets.begin(Mesh.PRIMITIVE_TRIANGLES)
     for i in range(11):
-        box("Cam dikme",Vector3(-6.01,1.94,-5.59+i*1.12),Vector3(0.17,3.16,0.075),dark)
-    for y: float in [0.47,1.47,2.36,3.48]:
-        box("Cam yatay",Vector3(-6.00,y,0),Vector3(0.14,0.050,11.18),dark)
-    box("Şeffaf cam",Vector3(-6.025,1.95,0),Vector3(0.014,3.00,11.14),glass,false)
+        var z := -5.59+i*1.12
+        add_iron(window_profiles,Vector3(-6.01,1.95,z),Vector3(.145,3.19,.066))
+        add_iron(window_profiles,Vector3(-5.936,1.95,z),Vector3(.028,3.19,.086))
+        add_iron(gaskets,Vector3(-5.97,1.95,z),Vector3(.024,3.17,.104))
+    for y: float in [.47,1.47,2.36,3.48]:
+        add_iron(window_profiles,Vector3(-6.0,y,0),Vector3(.134,.045,11.18))
+        add_iron(window_profiles,Vector3(-5.937,y,0),Vector3(.030,.063,11.18))
+        add_iron(gaskets,Vector3(-5.971,y,0),Vector3(.014,.073,11.17))
+    var frame := MeshInstance3D.new()
+    frame.name = "Hafif çelik cam profilleri"
+    frame.mesh = window_profiles.commit()
+    frame.material_override = steel
+    add_child(frame)
+    var seal := MeshInstance3D.new()
+    seal.mesh = gaskets.commit()
+    seal.material_override = simple(Color("#252626"),.93)
+    seal.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    add_child(seal)
+    glass_pane(Vector3(-6.025,1.95,0),Vector2(11.14,3.00),PI/2,glass)
     for x: float in [-5.92,-2.85]:
         box("Kapı çelik kılavuz",Vector3(x,1.89,-5.50),Vector3(0.17,3.75,0.23),dark)
     box("Kepenk kutusu",Vector3(-4.37,3.57,-5.52),Vector3(3.18,0.47,0.23),ceiling)
@@ -271,12 +296,8 @@ func build_room() -> void:
         box("Kapı üst cam kayıt",Vector3(-4.37,y,-5.52),Vector3(3.16,0.09,0.18),dark)
     for x: float in [-5.21,-4.38,-3.57]:
         box("Kapı cam dikme",Vector3(x,2.922,-5.52),Vector3(0.068,0.54,0.13),dark)
-    box("Kapı üst cam",Vector3(-4.37,2.922,-5.535),Vector3(3.05,0.52,0.015),glass,false)
+    glass_pane(Vector3(-4.37,2.922,-5.535),Vector2(3.05,.52),0.0,glass)
     box("Giriş eşik",Vector3(-4.37,0.008,-5.50),Vector3(3.05,0.018,0.30),dark,false)
-    box("Zemin ızgarası",Vector3(-0.85,0.006,3.92),Vector3(5.85,0.014,0.17),dark,false)
-    for i in range(38):
-        box("Izgara dişi",Vector3(-3.67+i*0.151,0.018,3.92),Vector3(0.037,0.015,0.151),accent,false)
-
     # Furnishings use scanned PBR materials; the textile is one surface.
     var rug := simple(Color.WHITE,0.96)
     rug.albedo_texture = preload("res://assets/ShowroomRug.jpg")
@@ -325,6 +346,79 @@ func build_room() -> void:
     floor_contact(Vector3(4.78,.005,-4.73), Vector2(.72,.70), .45)
     prop("res://assets/SideTable.glb",Vector3(3.69,0.03,-3.26),0.49,26.0)
     floor_contact(Vector3(3.69,.034,-3.26),Vector2(1.27,1.27),.32)
+
+# Build the cutout into the floor itself, so the channel reads as recessed
+# rather than an orange decal fighting the tile for depth.
+func add_tile_rect(slab: SurfaceTool, x0: float, z0: float, x1: float, z1: float) -> void:
+    var corners: Array[Vector2] = [Vector2(x0,z0),Vector2(x1,z0),Vector2(x0,z1),Vector2(x1,z1)]
+    for i: int in [0,1,2,2,1,3]:
+        var pt := corners[i]
+        slab.set_normal(Vector3.UP)
+        slab.set_uv(Vector2((pt.x+6.05)/12.10,(pt.y+5.625)/11.25))
+        slab.add_vertex(Vector3(pt.x,0.0,pt.y))
+
+func add_iron(grate: SurfaceTool, pos: Vector3, size: Vector3) -> void:
+    var segment := BoxMesh.new()
+    segment.size = size
+    grate.append_from(segment,0,Transform3D(Basis.IDENTITY,pos))
+
+func build_tile_and_drain() -> void:
+    const X0 = -3.785
+    const X1 = 2.085
+    const Z0 = 3.798
+    const Z1 = 4.042
+    var slab := SurfaceTool.new()
+    slab.begin(Mesh.PRIMITIVE_TRIANGLES)
+    add_tile_rect(slab,-6.05,-5.625,6.05,Z0)
+    add_tile_rect(slab,-6.05,Z1,6.05,5.625)
+    add_tile_rect(slab,-6.05,Z0,X0,Z1)
+    add_tile_rect(slab,X1,Z0,6.05,Z1)
+    slab.generate_tangents()
+    var floor_mesh := MeshInstance3D.new()
+    floor_mesh.name = "Cilalı mermer fayans"
+    floor_mesh.mesh = slab.commit()
+    floor_mesh.material_override = gallery_tile
+    floor_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    add_child(floor_mesh)
+
+    var well := simple(Color("#181613"),.96)
+    box("Gömülü drenaj kanalı",Vector3(-.85,-.092,3.92),Vector3(5.87,.06,.244),well,false)
+    for z: float in [3.815,4.025]:
+        box("Kanalın iç duvarı",Vector3(-.85,-.056,z),Vector3(5.87,.075,.034),well,false)
+    var grate := SurfaceTool.new()
+    grate.begin(Mesh.PRIMITIVE_TRIANGLES)
+    for z: float in [3.812,4.028]:
+        add_iron(grate,Vector3(-.85,-.015,z),Vector3(5.87,.035,.028))
+    for i in range(12):
+        var cx := X0 + .24458 + float(i)*.48916
+        # Twelve removable modules. Open slots, rounded-in two-tier ribs.
+        for ax: float in [-.230,.230]:
+            add_iron(grate,Vector3(cx+ax,-.013,3.92),Vector3(.022,.031,.195))
+        for j in range(8):
+            var x := cx-.185+float(j)*.0528
+            add_iron(grate,Vector3(x,-.014,3.92),Vector3(.029,.025,.195))
+            add_iron(grate,Vector3(x,-.001,3.92),Vector3(.022,.005,.184))
+        add_iron(grate,Vector3(cx,-.026,3.92),Vector3(.46,.023,.024))
+    var iron := orm("DrainIron",Vector3(.8,.9,1),.46,Color("#8b8c8b"),.45)
+    iron.metallic = .52
+    var grate_mesh := MeshInstance3D.new()
+    grate_mesh.name = "Döküm drenaj ızgarası"
+    grate_mesh.mesh = grate.commit()
+    grate_mesh.material_override = iron
+    grate_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    add_child(grate_mesh)
+
+func glass_pane(pos: Vector3, size: Vector2, yaw_: float, mat: Material) -> void:
+    var pane := MeshInstance3D.new()
+    pane.name = "Tek yüzeyli galeri camı"
+    var sheet := QuadMesh.new()
+    sheet.size = size
+    pane.mesh = sheet
+    pane.material_override = mat
+    pane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    pane.position = pos
+    pane.rotation.y = yaw_
+    add_child(pane)
 
 func put_print(pos: Vector3, texture: Texture2D, frame: Material) -> void:
     box("Atölye baskısı · çerçeve",pos,Vector3(.53,.73,.041),frame,false)
@@ -414,9 +508,12 @@ func set_angle(index: int) -> void:
     elif index == 2:
         player.position = Vector3(2.66,.02,-0.74)
         view.look_at(Vector3(3.87,0.78,-4.03))
-    else:
+    elif index == 3:
         player.position = Vector3(2.42,.02,2.70)
         view.look_at(Vector3(-2.51,.10,-3.40))
+    else:
+        player.position = Vector3(-2.95,.02,2.48)
+        view.look_at(Vector3(-.31,.011,3.92))
     player.velocity = Vector3.ZERO
     yaw = view.rotation.y
     pitch = view.rotation.x
@@ -471,7 +568,7 @@ func setup_interface() -> void:
     ribbon.add_theme_constant_override("v_separation",4)
     angle_button = Button.new()
     angle_button.text = "Kamera"
-    angle_button.pressed.connect(func(): set_angle((angle+1)%4))
+    angle_button.pressed.connect(func(): set_angle((angle+1)%5))
     light_button = Button.new()
     light_button.text = "Güneş: açık"
     light_button.pressed.connect(toggle_sun)
@@ -621,6 +718,7 @@ func _unhandled_input(event: InputEvent) -> void:
         if event.keycode == KEY_2: set_angle(1)
         if event.keycode == KEY_3: set_angle(2)
         if event.keycode == KEY_4: set_angle(3)
+        if event.keycode == KEY_5: set_angle(4)
         if event.keycode == KEY_Q: apply_quality(not high_quality)
         if event.keycode == KEY_R: toggle_reflection()
         if event.keycode == KEY_L: toggle_sun()
@@ -727,6 +825,10 @@ func start_character_picker() -> void:
     preview_light.omni_range = 5.5
     preview_light.position = Vector3(.64,2.24,3.45)
     add_child(preview_light)
+    # Instance once. Selection never reads a GLB from disk, frees a skin,
+    # rebuilds its skeleton, or instantiates a replacement.
+    for i in range(AVATAR_SCENES.size()):
+        build_avatar(i)
     open_character_picker()
 
 func open_character_picker() -> void:
@@ -744,36 +846,45 @@ func open_character_picker() -> void:
     preview_view.make_current()
     select_avatar(selected_avatar)
 
+func build_avatar(index: int) -> void:
+    var model := AVATAR_SCENES[index].instantiate() as Node3D
+    preview_pivot.add_child(model)
+    var inverse := model.global_transform.affine_inverse()
+    var bounds := AABB()
+    var first := true
+    for mesh: MeshInstance3D in model.find_children("*","MeshInstance3D",true,false):
+        mesh.layers = 2
+        var box_: AABB = (inverse * mesh.global_transform) * mesh.get_aabb()
+        bounds = box_ if first else bounds.merge(box_)
+        first = false
+    if bounds.size.y > .05:
+        var f := float(AVATAR_HEIGHTS[index]) / bounds.size.y
+        model.scale = Vector3.ONE*f
+        model.position.y = -bounds.position.y*f
+    model.hide()
+    model.process_mode = Node.PROCESS_MODE_DISABLED
+    avatar_pool.append(model)
+    var players := model.find_children("*","AnimationPlayer",true,false)
+    avatar_animators.append(players[0] as AnimationPlayer if not players.is_empty() else null)
+
 func select_avatar(index: int) -> void:
     selected_avatar = posmod(index, AVATAR_NAMES.size())
     char_name.text = AVATAR_NAMES[selected_avatar]
     char_info.text = AVATAR_COPY[selected_avatar]
     char_buttons[selected_avatar].set_pressed_no_signal(true)
     if is_instance_valid(active_skin):
-        active_skin.free()
-    var avatar_path: String = ASSET + String(AVATAR_NAMES[selected_avatar]) + ".glb"
-    var model := load(avatar_path) as PackedScene
-    if model == null:
-        char_info.text = "Model yüklenemedi."
-        return
-    active_skin = model.instantiate() as Node3D
-    preview_pivot.add_child(active_skin)
-    var bounds := AABB()
-    var first := true
-    for mesh: MeshInstance3D in active_skin.find_children("*","MeshInstance3D",true,false):
-        mesh.layers = 2
-        var b := (active_skin.global_transform.affine_inverse() * mesh.global_transform) * mesh.get_aabb()
-        bounds = b if first else bounds.merge(b)
-        first = false
-    if bounds.size.y > .05:
-        var f := float(AVATAR_HEIGHTS[selected_avatar]) / bounds.size.y
-        active_skin.scale = Vector3.ONE*f
-        active_skin.position.y = -bounds.position.y*f
+        active_skin.hide()
+        if is_instance_valid(active_anim):
+            active_anim.pause()
+        if active_skin.get_parent() != preview_pivot:
+            active_skin.reparent(preview_pivot,false)
+        active_skin.process_mode = Node.PROCESS_MODE_DISABLED
+    active_skin = avatar_pool[selected_avatar]
+    active_anim = avatar_animators[selected_avatar]
+    active_skin.rotation.y = 0.0
+    active_skin.process_mode = Node.PROCESS_MODE_INHERIT
+    active_skin.show()
     preview_pivot.rotation.y = -.12
-    active_anim = null
-    var players := active_skin.find_children("*","AnimationPlayer",true,false)
-    if not players.is_empty():
-        active_anim = players[0] as AnimationPlayer
     active_clip = StringName()
     play_avatar_clip(&"Idle")
 
