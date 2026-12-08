@@ -1,40 +1,18 @@
 {
-  "version": "0.5.45",
-  "url": "https://github.com/Joxer1/garaj-hikayesi-godot/releases/download/v0.5.45/Garaj-Hikayesi-Windows.exe",
-  "sha256": "d260bc5abf27cd20764f1feada94057722e191b32615849ca360cae13350803d",
-  "size": 404677660,
+  "version": "0.5.46",
+  "url": "https://github.com/Joxer1/garaj-hikayesi-godot/releases/download/v0.5.46/Garaj-Hikayesi-Windows.exe",
+  "sha256": "3dbaa4604ea0a02ce9f3b3c3212f1f76eb0d8c87ea60a147e69cabde761a2f95",
+  "size": 395296832,
   "deltas": [
     {
-      "from_version": "0.5.32",
-      "base_sha256": "2dd3e7780c40064ca7d3cc6ad5b9ffceacd7891390dc7a0f31bc3694aadd5e86",
-      "base_size": 392336112,
-      "sha256": "d2fc9ccd3a828ad76ec51958733e8ba2d09c4b6b46261206483d75f07b5b30f4",
-      "size": 31715787,
-      "file": "Garaj-Hikayesi-Windows-from-0.5.32.gupd"
-    },
-    {
-      "from_version": "0.5.41",
-      "base_sha256": "d17f7b01baedea5b70b8710142cda3bed28c4733ecf8c0b93c062d49602e0f26",
-      "base_size": 392317856,
-      "sha256": "87a2ef426b8ac1192bde1e49df3b460558afb610db7b84f565d30f2b48893d20",
-      "size": 31715890,
-      "file": "Garaj-Hikayesi-Windows-from-0.5.41.gupd"
-    },
-    {
-      "from_version": "0.5.43",
-      "base_sha256": "1b780441795ece15845384e3f509dca7f65ea835b11142380b38d6e62db1c1aa",
-      "base_size": 392594016,
-      "sha256": "cedc31d6416e3619ea6a162aeabe758d842ef4651c9692f5ab04a1b061c6408f",
-      "size": 30591015,
-      "file": "Garaj-Hikayesi-Windows-from-0.5.43.gupd"
-    },
-    {
-      "from_version": "0.5.44",
-      "base_sha256": "c585fd466e0c216617b11e9e83cccac3f343f00fb047bf46a4791c4efc35cbc1",
-      "base_size": 392603904,
-      "sha256": "0312364a54a98119da1c68e358464abd417e66bdc31c974222f85d0e662331c0",
-      "size": 30592338,
-      "file": "Garaj-Hikayesi-Windows-from-0.5.44.gupd"
+      "from_version": "0.5.45",
+      "base_sha256": "d260bc5abf27cd20764f1feada94057722e191b32615849ca360cae13350803d",
+      "base_size": 404677660,
+      "sha256": "cb13b7c971f0e4b95240d04a1206124245878277c8ac2c52602b2ec9d47a2d1b",
+      "size": 349325,
+      "file": "Garaj-Hikayesi-Windows-from-0.5.45.gupd",
+      "url": "https://github.com/Joxer1/garaj-hikayesi-godot/releases/download/v0.5.46/Garaj-Hikayesi-Windows-from-0.5.45.gupd"
     }
-  ]
+  ],
+  "notes": "Araç içi kamera, daha yakın takip, dengeli sürüş, akşam geçişi ve kasaba yerleşimi."
 }
