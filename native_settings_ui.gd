@@ -247,7 +247,7 @@ func _draw() -> void:
             for action in COMMANDS: _binding(action)
         4:
             var online := not String(ProjectSettings.get_setting("garaj/online/relay_url","")).is_empty()
-            body.add_child(_label("İnternet odaları davet koduyla, yerel ağ odaları IP adresiyle açılır." if online else "Bu sürümde yerel ağ odaları IP adresiyle açılır.",15,QUIET))
+            body.add_child(_label("Arkadaşlarınla internet üzerinden oda koduyla oynayabilirsin." if online else "İnternet odaları şu anda kullanılamıyor.",15,QUIET))
             _choice("multiplayer.maxPlayers","Varsayılan oyuncu limiti",[[2,"2"],[3,"3"],[4,"4"],[5,"5"],[6,"6"],[7,"7"],[8,"8"]])
         5:
             _choice("language","Arayüz dili",[["tr","Türkçe"],["en","English"]],"İngilizce çeviri bu sürümde yok.",false)

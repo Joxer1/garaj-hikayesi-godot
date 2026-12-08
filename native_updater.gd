@@ -4,6 +4,7 @@ extends Node
 
 signal status_changed(message: String, install_ready: bool, busy: bool, cached: bool)
 
+const DELTA = preload("res://native_delta.gd")
 const MANIFEST_URL := "https://joxer1.github.io/garaj-hikayesi-godot/windows-update.json"
 const RELEASE_BASE := "https://github.com/Joxer1/garaj-hikayesi-godot/releases/download/"
 const RELEASE_FILE := "Garaj-Hikayesi-Windows.exe"
@@ -26,6 +27,8 @@ var _download_size := 0
 var _download_offset := 0
 var _last_progress := -1
 var _progress_elapsed := 0.0
+var _delta_output := ""
+var _delta_transfer := false
 
 
 func configure(current_version: String) -> void:
@@ -77,7 +80,9 @@ func _check() -> void:
     if _has_cached_package(release):
         _finish("Windows " + String(release.version) + " zaten indirildi.", true)
     else:
-        _finish("Windows " + String(release.version) + " hazır. İndirmek ve açmak için tekrar tıkla.", true)
+        var patch := _delta_for_installed(release)
+        var size_note := " (uyumluysa yaklaşık %.1f MB)" % (float(patch.size)/1000000.0) if not patch.is_empty() else ""
+        _finish("Windows " + String(release.version) + " hazır" + size_note + ". İndirmek ve açmak için tekrar tıkla.", true)
 
 
 func _release_folder(release: Dictionary) -> String:
@@ -155,6 +160,12 @@ func _install() -> void:
         if _file_length(retained) == int(release.size) and await _verified_exe(retained,release):
             complete_source=retained
             break
+    if complete_source==partial and _file_length(partial) < 0:
+        var delta_status := await _try_delta(release)
+        if delta_status==ERR_CONNECTION_ERROR:
+            _finish("Küçük güncellemenin indirmesi kesildi. Tekrar deneyebilirsin.",true)
+            return
+        if delta_status==OK: complete_source=_delta_output
     _download_size = int(release.size)
     _last_progress = -1
     while complete_source==partial:
@@ -207,6 +218,9 @@ func _install() -> void:
     var published := await _publish_verified_package(complete_source, final_path, release)
     if published.is_empty():
         # If this server ignored Range, keep the verified full file in its transfer folder.
+        if complete_source == _delta_output and _rename_update(_delta_output,_temp_file)==OK:
+            _delta_output=""
+            complete_source=_temp_file
         if complete_source == _temp_file:
             _temp_file = ""
             _stage_folder = ""
@@ -214,6 +228,52 @@ func _install() -> void:
         return
     _launch(published, String(release.version))
 
+
+func _delta_for_installed(release: Dictionary) -> Dictionary:
+    for patch: Dictionary in release.get("deltas",[]):
+        if patch.from_version==_current_version:
+            return patch
+    return {}
+
+func _try_delta(release: Dictionary) -> Error:
+    var patch := _delta_for_installed(release)
+    var base := OS.get_executable_path()
+    if patch.is_empty(): return ERR_UNAVAILABLE
+    status_changed.emit("Küçük güncelleme için mevcut paket doğrulanıyor…",false,true,false)
+    if not await _verified_exe(base,{"size":patch.base_size,"sha256":patch.base_sha256}):
+        return ERR_UNAVAILABLE
+    _download_size=int(patch.size)
+    _download_offset=0
+    _last_progress=-1
+    _progress_elapsed=.25
+    _delta_transfer=true
+    _request=_make_request(_download_size,TRANSFER_TIMEOUT,5)
+    _request.accept_gzip=false
+    _request.download_file=_temp_file
+    if _request.request(patch.url,PackedStringArray(["Accept-Encoding: identity"]))!=OK:
+        _clear_request()
+        _delta_transfer=false
+        return ERR_CONNECTION_ERROR
+    set_process(true)
+    var done: Array=await _request.request_completed
+    set_process(false)
+    _clear_request()
+    _delta_transfer=false
+    if int(done[0])!=HTTPRequest.RESULT_SUCCESS:
+        DirAccess.remove_absolute(_temp_file)
+        return ERR_CONNECTION_ERROR
+    if int(done[1])!=HTTPClient.RESPONSE_OK or not await _verified_file(_temp_file,patch,false):
+        DirAccess.remove_absolute(_temp_file)
+        return ERR_UNAVAILABLE
+    status_changed.emit("Değişen parçalar uygulanıyor…",false,true,false)
+    _delta_output=_stage_folder.path_join("rebuilt.exe")
+    var applied := await DELTA.apply(get_tree(),base,_temp_file,_delta_output,int(patch.base_size),int(release.size))
+    DirAccess.remove_absolute(_temp_file)
+    if not applied or not await _verified_exe(_delta_output,release):
+        DirAccess.remove_absolute(_delta_output)
+        _delta_output=""
+        return ERR_UNAVAILABLE
+    return OK
 
 func _rename_update(from: String, to: String) -> Error:
     return DirAccess.rename_absolute(from, to)
@@ -352,6 +412,9 @@ func _cleanup_temp() -> void:
     if not _temp_file.is_empty() and FileAccess.file_exists(_temp_file):
         DirAccess.remove_absolute(_temp_file)
     _temp_file = ""
+    if not _delta_output.is_empty():
+        if FileAccess.file_exists(_delta_output): DirAccess.remove_absolute(_delta_output)
+        _delta_output=""
     if not _stage_folder.is_empty():
         DirAccess.remove_absolute(_stage_folder)
         _stage_folder = ""
@@ -372,14 +435,17 @@ func _process(delta: float) -> void:
     var percent := clampi(int(ratio * 100.0), 0, 100)
     if _last_progress != percent:
         _last_progress = percent
-        status_changed.emit("Windows paketi indiriliyor… %" + str(percent), false, true, false)
+        status_changed.emit(("Değişen parçalar indiriliyor… %" if _delta_transfer else "Windows paketi indiriliyor… %") + str(percent), false, true, false)
 
 
 func _verified_exe(path: String, release: Dictionary) -> bool:
+    return await _verified_file(path,release,true)
+
+func _verified_file(path: String, release: Dictionary, is_exe: bool) -> bool:
     var file := FileAccess.open(path, FileAccess.READ)
     if file == null or file.get_length() != int(release.size):
         return false
-    if file.get_buffer(2) != PackedByteArray([0x4d, 0x5a]):
+    if is_exe and file.get_buffer(2) != PackedByteArray([0x4d, 0x5a]):
         return false
     file.seek(0)
     var context := HashingContext.new()
@@ -450,4 +516,35 @@ static func validate_manifest(value: Variant) -> Dictionary:
     var size := float(doc.size)
     if not is_finite(size) or size < 64.0 or size > float(MAX_SIZE) or floorf(size) != size:
         return {}
-    return {"version":version, "url":expected_url, "sha256":sha256, "size":int(size)}
+    var release := {"version":version, "url":expected_url, "sha256":sha256, "size":int(size)}
+    var entries: Variant=doc.get("deltas")
+    if entries is Array and entries.size()<=12:
+        var valid: Array[Dictionary]=[]
+        var seen: Dictionary={}
+        for entry in entries:
+            if not entry is Dictionary: continue
+            var from: Variant=entry.get("from_version")
+            if not from is String or not version_is_newer(version,from) or seen.has(from): continue
+            var base_sha := _digest(entry.get("base_sha256"))
+            var patch_sha := _digest(entry.get("sha256"))
+            var patch_size := _length(entry.get("size"),17,int(size*.75))
+            var base_size := _length(entry.get("base_size"),64,MAX_SIZE)
+            var patch_name := "Garaj-Hikayesi-Windows-from-"+String(from)+".gupd"
+            if base_sha.is_empty() or patch_sha.is_empty() or patch_size<0 or base_size<0 or entry.get("file")!=patch_name: continue
+            seen[from]=true
+            valid.append({"from_version":from,"size":patch_size,"base_size":base_size,"sha256":patch_sha,"base_sha256":base_sha,
+                "url":RELEASE_BASE+"v"+version+"/"+patch_name})
+        if not valid.is_empty(): release.deltas=valid
+    return release
+
+static func _digest(value: Variant) -> String:
+    if not value is String or value.length()!=64: return ""
+    var digest: String=value.to_lower()
+    for c in digest:
+        if c not in "0123456789abcdef": return ""
+    return digest
+
+static func _length(value: Variant, minimum: int, maximum: int) -> int:
+    if not (value is int or value is float): return -1
+    var n:=float(value)
+    return int(n) if is_finite(n) and n>=minimum and n<=maximum and floorf(n)==n else -1

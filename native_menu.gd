@@ -736,10 +736,9 @@ func _continue_pause() -> void:
 
 
 func open_multiplayer() -> void:
-    var available := not String(ProjectSettings.get_setting("garaj/online/relay_url","")).is_empty()
-    _page("multiplayer","Çok Oyunculu",("İnternet veya yerel ağ" if available else "Yerel ağ")+"  ·  Şifre ve kayıt gerektirmez")
+    _page("multiplayer","Çok Oyunculu","İnternet odaları  ·  Hesap ve şifre gerekmez")
     if not is_instance_valid(lan):
-        rows.add_child(_text("Yerel ağ bu cihazda kullanılamıyor.",18,SOFT))
+        rows.add_child(_text("İnternet odaları bu cihazda kullanılamıyor.",18,SOFT))
         return
     lan.build(rows,display_name,int(preferences.get("multiplayer",{}).get("maxPlayers",8)))
 
