@@ -1,17 +1,17 @@
 {
-  "version": "0.5.52",
-  "url": "https://github.com/Joxer1/garaj-hikayesi-godot/releases/download/v0.5.52/Garaj-Hikayesi-Windows.exe",
-  "sha256": "58bfbcb05c7133ceb23e2a4150d7863316399e7dab9907163805a6070aef567e",
-  "size": 564869680,
+  "version": "0.5.53",
+  "url": "https://github.com/Joxer1/garaj-hikayesi-godot/releases/download/v0.5.53/Garaj-Hikayesi-Windows.exe",
+  "size": 602155760,
+  "sha256": "3e5a0c45bb07da176b5c31012639a5b309b6c566d863edeaa9fd8924f5a2f835",
   "deltas": [
     {
-      "from_version": "0.5.49",
-      "base_sha256": "7f535ae8c2066afe4392f17cce53e074f36be4b9c1461c8855dc87ea66ad2ea8",
-      "base_size": 385906832,
-      "sha256": "9a4f5c262c974950d0a8f98e8dbe057c043cba43100437a979d1b7c200e3f2de",
-      "size": 179239373,
-      "file": "Garaj-Hikayesi-Windows-from-0.5.49.gupd",
-      "url": "https://github.com/Joxer1/garaj-hikayesi-godot/releases/download/v0.5.52/Garaj-Hikayesi-Windows-from-0.5.49.gupd"
+      "from_version": "0.5.52",
+      "base_sha256": "58bfbcb05c7133ceb23e2a4150d7863316399e7dab9907163805a6070aef567e",
+      "base_size": 564869680,
+      "sha256": "304ff0746d83286ea94a8b6c2765bc0ff298a0c2f0bce2f12d5843b49cf3b1d3",
+      "size": 67802271,
+      "file": "Garaj-Hikayesi-Windows-from-0.5.52.gupd",
+      "url": "https://github.com/Joxer1/garaj-hikayesi-godot/releases/download/v0.5.53/Garaj-Hikayesi-Windows-from-0.5.52.gupd"
     }
   ]
 }
