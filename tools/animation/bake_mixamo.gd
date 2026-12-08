@@ -1,5 +1,6 @@
 extends SceneTree
 const RT=preload("res://tools/animation/mixamo_retarget.gd")
+const FIT=preload("res://tools/animation/gait_fit.gd")
 func _initialize(): bake.call_deferred()
 func bake():
     var donors=[]
@@ -17,11 +18,18 @@ func bake():
         var rig:Skeleton3D=n.find_children("*","Skeleton3D",true,false)[0]
         var ap:AnimationPlayer=n.find_children("*","AnimationPlayer",true,false)[0]
         var library:=AnimationLibrary.new()
+        var raw := {}
+        var path := ap.get_node(ap.root_node).get_path_to(rig)
         for d in donors:
-            var clip:=RT.convert(d[1],rig,d[2],ap.get_node(ap.root_node).get_path_to(rig),true)
+            var clip:=RT.convert(d[1],rig,d[2],path,true)
             if clip==null: push_error("Mapping incomplete: "+label+" "+d[0]);quit(1);return
-            library.add_animation(d[0],clip)
-            print(label," ",d[0]," tracks=",clip.get_track_count()," duration=",clip.length)
+            raw[d[0]]=clip
+        for motion in ["Idle","Walk","Run","CrouchIdle","CrouchWalk"]:
+            var crouch: bool=motion.begins_with("Crouch")
+            var moving: bool=motion.ends_with("Walk") or motion=="Run"
+            var clip := FIT.bake(rig,raw[motion.trim_prefix("Crouch")],raw.Idle,path,crouch,moving,motion=="Run")
+            library.add_animation(motion,clip)
+            print(label," ",motion," ",clip.get_meta("gait_speed"))
         if ResourceSaver.save(library,"res://native_motion/"+label+".res",ResourceSaver.FLAG_COMPRESS)!=OK:
             quit(1);return
         n.free()

@@ -1,5 +1,16 @@
 extends SceneTree
 func _initialize(): run.call_deferred()
+
+func step_physics(n: int) -> void:
+    for i in range(n): await physics_frame
+    await process_frame
+
+func key(code: Key, down: bool) -> void:
+    var event:=InputEventKey.new()
+    event.physical_keycode=code
+    event.pressed=down
+    Input.parse_input_event(event)
+
 func run():
     if not ResourceLoader.exists("res://native_motion/Deniz.res"):
         if "--require-mixamo" in OS.get_cmdline_user_args():
@@ -15,28 +26,69 @@ func run():
     while not studio.scene_prepared or not studio.native_shell.active_game: await process_frame
     for index in range(4):
         studio.build_avatar(index)
-        var model:Node=studio.avatar_pool[index]
+        var model:Node3D=studio.avatar_pool[index]
         var rig:Skeleton3D=model.find_children("*","Skeleton3D",true,false)[0]
         var anim:AnimationPlayer=studio.avatar_animators[index]
         assert(anim.has_animation_library(&"garage_motion"))
-        for name in [&"Idle",&"Walk",&"Run"]:
+        var standing_y:=0.0
+        var saved_state:=model.process_mode
+        model.process_mode=Node.PROCESS_MODE_INHERIT
+        for name in [&"Idle",&"Walk",&"Run",&"CrouchIdle",&"CrouchWalk"]:
             var k:StringName=studio._motion_clip(anim,name)
             assert(String(k)=="garage_motion/"+String(name))
             var a:=anim.get_animation(k)
-            assert(a.get_track_count()==52 and a.loop_mode==Animation.LOOP_LINEAR)
+            assert(a.get_track_count()==53 and a.loop_mode==Animation.LOOP_LINEAR)
             var path_root:=anim.get_node(anim.root_node)
+            var hips:=rig.find_bone("pelvis")
             for t in range(a.get_track_count()):
                 var path:=a.track_get_path(t)
-                assert(a.track_get_type(t)==Animation.TYPE_ROTATION_3D and rig.find_bone(path.get_subname(0))>=0)
+                var typ:=a.track_get_type(t)
+                assert((typ==Animation.TYPE_ROTATION_3D or (typ==Animation.TYPE_POSITION_3D and path.get_subname(0)==&"pelvis")) and rig.find_bone(path.get_subname(0))>=0)
                 assert(path_root.get_node_or_null(NodePath(path.get_concatenated_names()))==rig)
-            anim.play(k,0)
-            anim.seek(a.length*.41,true)
-            rig.force_update_all_bone_transforms()
-            assert(rig.get_bone_global_pose(rig.find_bone("foot_l")).origin.is_finite())
-        assert(studio._motion_clip(anim,&"CrouchWalk")==&"Walk")
+            var h:=0.0
+            for sample in range(12):
+                anim.play(k,0)
+                anim.seek(a.length*sample/12.0,true)
+                rig.force_update_all_bone_transforms()
+                var heel:=rig.get_bone_global_pose(rig.find_bone("foot_l")).origin
+                var toe:=rig.get_bone_global_pose(rig.find_bone("ball_l")).origin
+                var rtoe:=rig.get_bone_global_pose(rig.find_bone("ball_r")).origin
+                assert(heel.is_finite() and minf(toe.y,rtoe.y)>-.065)
+                h+=rig.get_bone_global_pose(hips).origin.y/12.0
+            if name==&"Idle": standing_y=h
+            if name in [&"CrouchIdle",&"CrouchWalk"]: assert(standing_y-h>.17)
+            anim.stop()
+        model.process_mode=saved_state
+    studio.third_person=true
+    studio.touch_move=Vector2(0,-1)
+    studio.player.position=Vector3(0,.025,1.3)
+    await step_physics(20)
+    assert(studio.active_anim.current_animation==&"garage_motion/Walk")
+    key(KEY_SHIFT,true)
+    await step_physics(19)
+    assert(studio.active_anim.current_animation==&"garage_motion/Run")
+    key(KEY_SHIFT,false)
+    key(KEY_C,true)
+    await step_physics(23)
+    assert(studio.active_anim.current_animation==&"garage_motion/CrouchWalk")
+    studio.touch_move=Vector2.ZERO
+    await step_physics(10)
+    assert(studio.active_anim.current_animation==&"garage_motion/CrouchIdle")
+    key(KEY_C,false)
+    await step_physics(20)
+    assert(studio.active_anim.current_animation==&"garage_motion/Idle")
     studio.my_id="1"
-    studio.read_peer({"user_id":"2","x":1.0,"y":0.0,"z":2.0,"yaw":0.0,"avatar":1,"animation":"run"})
+    var pose:={"user_id":"2","x":1.0,"y":0.0,"z":2.0,"yaw":0.0,"avatar":1,"animation":"run"}
+    studio.read_peer(pose)
+    pose.z=2.7
+    studio.read_peer(pose)
     studio.render_peers(.1)
     assert(studio.peer_anim["2"].current_animation==&"garage_motion/Run")
-    print("PASS: four actual Mixamo rotation libraries and remote avatar run, local crouch fallback")
+    pose.crouch=1.0
+    pose.animation="walk"
+    pose.z=2.8
+    studio.read_peer(pose)
+    studio.render_peers(.1)
+    assert(studio.peer_anim["2"].current_animation==&"garage_motion/CrouchWalk")
+    print("PASS: five clip sets on four rigs; local physics walk/run/crouch, remote run and crouch")
     quit()

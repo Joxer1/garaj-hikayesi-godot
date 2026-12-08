@@ -49,6 +49,9 @@ var loaded_car_models: Dictionary = {}
 var avatar_pool: Array[Node3D] = []
 var avatar_animators: Array[AnimationPlayer] = []
 var native_motion_cache: Dictionary = {}
+var gait_ready := false
+var gait_velocity := Vector3.ZERO
+var gait_sprint := false
 const PLAYER_PREFS = "user://avatar.cfg"
 var selected_avatar := 0
 var choosing := false
@@ -1216,6 +1219,8 @@ func _physics_process(delta: float) -> void:
     player_collider.position.y = player_capsule.height*.5+.01
     var sprint: bool = held("sprint") and crouch_ratio < .16
     var speed := lerpf(3.85 if sprint else 2.65,1.36,crouch_ratio)
+    if gait_ready:
+        speed=lerpf(2.70 if sprint else 1.38,.76,crouch_ratio)
     player.velocity.x = move_toward(player.velocity.x,direction.x * speed,delta * 18.0)
     player.velocity.z = move_toward(player.velocity.z,direction.z * speed,delta * 18.0)
     var jump := Input.is_physical_key_pressed(KEY_SPACE)
@@ -1225,7 +1230,10 @@ func _physics_process(delta: float) -> void:
         player.velocity.y = -.5 if player.is_on_floor() else maxf(-14.0,player.velocity.y-9.8*delta)
     was_jump = jump
     player.move_and_slide()
-    if is_instance_valid(active_skin): stance_ratio(active_skin,crouch_ratio)
+    if gait_ready:
+        gait_velocity=player.get_real_velocity()*Vector3(1,0,1)
+        gait_sprint=sprint
+    if is_instance_valid(active_skin): stance_ratio(active_skin,0.0 if gait_ready else crouch_ratio)
     if motion_ready and not third_person:
         var local_velocity := player.velocity.rotated(Vector3.UP,-yaw)
         motion.step(delta,local_velocity,player.is_on_floor(),sprint,crouch_ratio)
@@ -1470,19 +1478,10 @@ func build_avatar(index: int) -> void:
     if packed == null: return
     var model := packed.instantiate() as Node3D
     preview_pivot.add_child(model)
-    var inverse := model.global_transform.affine_inverse()
-    var bounds := AABB()
-    var first := true
     for mesh: MeshInstance3D in model.find_children("*","MeshInstance3D",true,false):
         mesh.layers = 2
         mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if dynamic_shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-        var box_: AABB = (inverse * mesh.global_transform) * mesh.get_aabb()
-        bounds = box_ if first else bounds.merge(box_)
-        first = false
-    if bounds.size.y > .05:
-        var f := float(AVATAR_HEIGHTS[index]) / bounds.size.y
-        model.scale = Vector3.ONE*f
-        model.position.y = -bounds.position.y*f
+    fit_avatar_height(model,index)
     install_stance(model)
     model.hide()
     model.process_mode = Node.PROCESS_MODE_DISABLED
@@ -1490,6 +1489,19 @@ func build_avatar(index: int) -> void:
     var players := model.find_children("*","AnimationPlayer",true,false)
     avatar_animators[index] = players[0] as AnimationPlayer if not players.is_empty() else null
     install_native_motion(avatar_animators[index],index)
+
+func fit_avatar_height(model: Node3D, index: int) -> void:
+    var inverse := model.global_transform.affine_inverse()
+    var bounds := AABB()
+    var first := true
+    for mesh: MeshInstance3D in model.find_children("*","MeshInstance3D",true,false):
+        var box_: AABB = (inverse * mesh.global_transform) * mesh.get_aabb()
+        bounds = box_ if first else bounds.merge(box_)
+        first = false
+    if bounds.size.y > .05:
+        var f := float(AVATAR_HEIGHTS[index]) / bounds.size.y
+        model.scale = Vector3.ONE*f
+        model.position.y = -bounds.position.y*f
 
 func select_avatar(index: int) -> void:
     selected_avatar = posmod(index, AVATAR_NAMES.size())
@@ -1508,6 +1520,7 @@ func select_avatar(index: int) -> void:
         active_skin.process_mode = Node.PROCESS_MODE_DISABLED
     active_skin = avatar_pool[selected_avatar]
     active_anim = avatar_animators[selected_avatar]
+    gait_ready = is_instance_valid(active_anim) and active_anim.has_animation(&"garage_motion/CrouchWalk")
     active_skin.rotation.y = 0.0
     active_skin.process_mode = Node.PROCESS_MODE_INHERIT
     active_skin.show()
@@ -1533,14 +1546,28 @@ func _motion_clip(player_anim: AnimationPlayer, clip: StringName) -> StringName:
     return &"Walk" if clip in [&"Run",&"CrouchWalk"] else (&"Idle" if clip==&"CrouchIdle" else clip)
 
 
-func play_avatar_clip(clip: StringName) -> void:
+func _gait_rate(anim: AnimationPlayer, clip: StringName, model: Node3D, speed: float) -> float:
+    if clip not in [&"garage_motion/Walk",&"garage_motion/Run",&"garage_motion/CrouchWalk"]: return 1.0
+    var authored := float(anim.get_animation(clip).get_meta("gait_speed",1.5))*absf(model.scale.y)
+    return clampf(speed/maxf(authored,.25),.36,1.90)
+
+func _gait_state(speed: float, crouch: float, sprinting: bool) -> StringName:
+    if speed<.16: return &"CrouchIdle" if crouch>.48 else &"Idle"
+    if crouch>.48: return &"CrouchWalk"
+    return &"Run" if sprinting and speed>1.68 else &"Walk"
+
+func play_avatar_clip(clip: StringName, ground_speed: float = 0.0) -> void:
     if not is_instance_valid(active_anim): return
     var resolved:=_motion_clip(active_anim,clip)
     var blend:=.21 if clip in [&"Idle",&"CrouchIdle"] else .15
+    if gait_ready and (String(resolved).contains("Crouch") != String(active_clip).contains("Crouch")): blend=.23
     if resolved!=active_clip and active_anim.has_animation(resolved):
         active_clip=resolved
         active_anim.get_animation(resolved).loop_mode=Animation.LOOP_LINEAR
         active_anim.play(resolved,blend)
+    if gait_ready:
+        active_anim.speed_scale=_gait_rate(active_anim,resolved,active_skin,ground_speed)
+        return
     active_anim.speed_scale=1.20 if resolved==&"garage_motion/Walk" else (1.15 if resolved==&"garage_motion/Run" else (.72 if clip==&"CrouchWalk" else 1.0))
 
 func finish_character_picker() -> void:
@@ -1575,7 +1602,7 @@ func update_perspective(delta: float) -> void:
         return
     var orbit := Vector3(.40,0.0,2.55).rotated(Vector3.UP,yaw)
     orbit.y = .50 - sin(pitch)*1.24
-    var anchor := player.position + Vector3(0,1.43,0)
+    var anchor := player.position + Vector3(0,1.43-(.36*crouch_ratio if gait_ready else 0.0),0)
     var query := PhysicsRayQueryParameters3D.create(anchor,anchor+orbit,1,[player.get_rid()])
     var hit := get_world_3d().direct_space_state.intersect_ray(query)
     var camera_pos := anchor + orbit
@@ -1585,6 +1612,12 @@ func update_perspective(delta: float) -> void:
     view.look_at(anchor + Vector3(0,sin(pitch)*.39,0))
     if is_instance_valid(active_skin):
         active_skin.visible = camera_pos.distance_to(anchor) >= 1.02
+        if gait_ready:
+            var speed := gait_velocity.length()
+            var target_yaw := atan2(gait_velocity.x,gait_velocity.z) if speed>.19 else yaw+PI
+            active_skin.rotation.y = lerp_angle(active_skin.rotation.y,target_yaw,1.0-exp(-delta*16.0)) if delta>0 else target_yaw
+            play_avatar_clip(_gait_state(speed,crouch_ratio,gait_sprint),speed)
+            return
         active_skin.rotation.y = lerp_angle(active_skin.rotation.y,yaw+PI,minf(delta*13.0,1.0)) if delta > 0.0 else yaw+PI
         var moving := Vector2(player.velocity.x,player.velocity.z).length()>.28
         var crouched := crouch_ratio>.36 and is_instance_valid(native_shell)
@@ -1943,9 +1976,13 @@ func move_car(delta: float) -> void:
     view.look_at(anchor-c.basis.z*.65)
 
 func pose_data() -> Dictionary:
+    var anim_name := "idle" if Vector2(player.velocity.x,player.velocity.z).length() < .45 else ("run" if held("sprint") else "walk")
+    if gait_ready:
+        var state := _gait_state(gait_velocity.length(),crouch_ratio,gait_sprint)
+        anim_name = "idle" if state in [&"Idle",&"CrouchIdle"] else ("run" if state==&"Run" else "walk")
     return {"x":player.position.x,"y":player.position.y,"z":player.position.z,"yaw":wrapf(yaw,-PI,PI),
         "avatar":selected_avatar,"crouch":crouch_ratio,"grounded":player.is_on_floor(),
-        "animation":"idle" if Vector2(player.velocity.x,player.velocity.z).length() < .45 else ("run" if held("sprint") else "walk")}
+        "animation":anim_name}
 
 func save_state() -> Dictionary:
     var out := pose_data()
@@ -1996,6 +2033,10 @@ func read_peer(pose: Dictionary) -> void:
         add_child(skin)
         skin.position = point
         mark_moveable_meshes(skin)
+        if is_instance_valid(native_shell):
+            fit_avatar_height(skin,av)
+            skin.set_meta("gait_floor_offset",skin.position.y)
+            skin.position=point+Vector3.UP*float(skin.get_meta("gait_floor_offset"))
         install_stance(skin)
         peers[id]=skin
         var animators := skin.find_children("*","AnimationPlayer",true,false)
@@ -2024,7 +2065,23 @@ func render_peers(delta: float) -> void:
     for id: String in peer_goal:
         var goal: Dictionary = peer_goal[id]
         var peer: Node3D = peers[id]
-        peer.position = peer.position.lerp(goal.pos,clampf(delta*12,0,1))
+        var old := peer.position
+        var target: Vector3=goal.pos+Vector3.UP*float(peer.get_meta("gait_floor_offset",0.0))
+        peer.position = peer.position.lerp(target,clampf(delta*12,0,1))
+        if peer_anim.has(id) and peer_anim[id].has_animation(&"garage_motion/CrouchWalk"):
+            var gait_anim: AnimationPlayer=peer_anim[id]
+            var step := (peer.position-old)*Vector3(1,0,1)
+            var raw_speed := minf(step.length()/maxf(.001,delta),4.0)
+            var speed := lerpf(float(peer.get_meta("gait_speed",0.0)),raw_speed,1.0-exp(-delta*10.0))
+            peer.set_meta("gait_speed",speed)
+            var facing := atan2(step.x,step.z) if goal.walk and raw_speed>.16 else float(goal.yaw)
+            peer.rotation.y=lerp_angle(peer.rotation.y,facing,1.0-exp(-delta*16.0))
+            var request := _gait_state(speed if goal.walk else 0.0,float(goal.crouch),goal.run)
+            var gait_clip := _motion_clip(gait_anim,request)
+            if gait_anim.current_animation!=gait_clip: gait_anim.play(gait_clip,.22)
+            gait_anim.speed_scale=_gait_rate(gait_anim,gait_clip,peer,speed)
+            stance_ratio(peer,.46 if id == office_user else 0.0,clampf(delta*12,0,1))
+            continue
         peer.rotation.y = lerp_angle(peer.rotation.y,float(goal.yaw),clampf(delta*12,0,1))
         stance_ratio(peer,.46 if id == office_user else float(goal.crouch),clampf(delta*12,0,1))
         if peer_anim.has(id):
