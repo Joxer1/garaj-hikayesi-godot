@@ -1,16 +1,6 @@
 {
-  "version": "0.5.19",
-  "url": "https://github.com/Joxer1/garaj-hikayesi-godot/releases/download/v0.5.19/Garaj-Hikayesi-Windows.exe",
-  "sha256": "20e4c295928f377ddb67e3111b6039b616f13dd4fa3a3deb6345db1a1ef59e4d",
-  "size": 143429440,
-  "deltas": [
-    {
-      "from_version": "0.5.18",
-      "base_sha256": "79ccc143dd258667cdcb378f2a62afbf629e80d4e9cb7ee032e36852a2d9b38b",
-      "base_size": 143394768,
-      "sha256": "da02686020662d979c650d4625709ac4bf1ff598f6d5c51286c647811d5f2e1a",
-      "size": 1124889,
-      "file": "Garaj-Hikayesi-Windows-from-0.5.18.gupd"
-    }
-  ]
+  "version": "0.5.28",
+  "url": "https://github.com/Joxer1/garaj-hikayesi-godot/releases/download/v0.5.28/Garaj-Hikayesi-Windows.exe",
+  "sha256": "3368e47bd21eb9c9c2d1470e1558246de97a9a140fdb5205e4d0fb31e5fa930e",
+  "size": 6023680
 }
