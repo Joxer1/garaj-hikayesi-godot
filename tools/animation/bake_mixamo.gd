@@ -1,6 +1,7 @@
 extends SceneTree
 const RT=preload("res://tools/animation/mixamo_retarget.gd")
 const FIT=preload("res://tools/animation/gait_fit.gd")
+const JUMP=preload("res://tools/animation/jump_fit.gd")
 func _initialize(): bake.call_deferred()
 func bake():
     var donors=[]
@@ -30,6 +31,8 @@ func bake():
             var clip := FIT.bake(rig,raw[motion.trim_prefix("Crouch")],raw.Idle,path,crouch,moving,motion=="Run")
             library.add_animation(motion,clip)
             print(label," ",motion," ",clip.get_meta("gait_speed"))
+        for stage in JUMP.STYLE:
+            library.add_animation(stage,JUMP.bake(rig,library.get_animation(&"Idle"),path,stage))
         if ResourceSaver.save(library,"res://native_motion/"+label+".res",ResourceSaver.FLAG_COMPRESS)!=OK:
             quit(1);return
         n.free()

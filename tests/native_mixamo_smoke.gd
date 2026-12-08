@@ -33,11 +33,12 @@ func run():
         var standing_y:=0.0
         var saved_state:=model.process_mode
         model.process_mode=Node.PROCESS_MODE_INHERIT
-        for name in [&"Idle",&"Walk",&"Run",&"CrouchIdle",&"CrouchWalk"]:
+        for name in [&"Idle",&"Walk",&"Run",&"CrouchIdle",&"CrouchWalk",&"JumpPrep",&"JumpAir",&"JumpLand"]:
             var k:StringName=studio._motion_clip(anim,name)
             assert(String(k)=="garage_motion/"+String(name))
             var a:=anim.get_animation(k)
-            assert(a.get_track_count()==53 and a.loop_mode==Animation.LOOP_LINEAR)
+            var jumping:=String(name).begins_with("Jump")
+            assert(a.get_track_count()==53 and a.loop_mode==(Animation.LOOP_NONE if jumping else Animation.LOOP_LINEAR))
             var path_root:=anim.get_node(anim.root_node)
             var hips:=rig.find_bone("pelvis")
             for t in range(a.get_track_count()):
@@ -77,6 +78,26 @@ func run():
     key(KEY_C,false)
     await step_physics(20)
     assert(studio.active_anim.current_animation==&"garage_motion/Idle")
+    assert(studio.player.is_on_floor())
+    var start_y: float=studio.player.position.y
+    key(KEY_SPACE,true)
+    await step_physics(4)
+    assert(studio.jump_stage==1 and studio.active_anim.current_animation==&"garage_motion/JumpPrep")
+    assert(absf(studio.player.position.y-start_y)<.04)
+    await step_physics(15)
+    assert(studio.jump_stage==2 and studio.active_anim.current_animation==&"garage_motion/JumpAir")
+    assert(studio.player.position.y>start_y+.24)
+    key(KEY_SPACE,false)
+    var saw_landing:=false
+    for sample in range(50):
+        await step_physics(1)
+        if studio.jump_stage==3:
+            saw_landing=true
+            assert(studio.player.is_on_floor() and studio.active_clip==&"garage_motion/JumpLand")
+            break
+    assert(saw_landing)
+    await step_physics(18)
+    assert(studio.jump_stage==0 and studio.active_anim.current_animation==&"garage_motion/Idle")
     studio.my_id="1"
     var pose:={"user_id":"2","x":1.0,"y":0.0,"z":2.0,"yaw":0.0,"avatar":1,"animation":"run"}
     studio.read_peer(pose)
@@ -90,5 +111,15 @@ func run():
     studio.read_peer(pose)
     studio.render_peers(.1)
     assert(studio.peer_anim["2"].current_animation==&"garage_motion/CrouchWalk")
-    print("PASS: five clip sets on four rigs; local physics walk/run/crouch, remote run and crouch")
+    pose.y=.48
+    studio.read_peer(pose)
+    studio.render_peers(.07)
+    assert(studio.peer_anim["2"].assigned_animation==&"garage_motion/JumpAir")
+    pose.y=0.0
+    studio.read_peer(pose)
+    for frame in range(6):
+        studio.render_peers(.06)
+        if studio.peer_anim["2"].assigned_animation==&"garage_motion/JumpLand": break
+    assert(studio.peer_anim["2"].assigned_animation==&"garage_motion/JumpLand")
+    print("PASS: gait and three non-looping jump stages on four rigs; local physics and remote transitions")
     quit()

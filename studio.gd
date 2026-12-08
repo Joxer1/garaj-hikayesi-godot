@@ -52,6 +52,10 @@ var native_motion_cache: Dictionary = {}
 var gait_ready := false
 var gait_velocity := Vector3.ZERO
 var gait_sprint := false
+# 0 ground, 1 anticipation, 2 airtime, 3 landing. Native only.
+var jump_stage := 0
+var jump_clock := 0.0
+var jump_facing := 0.0
 const PLAYER_PREFS = "user://avatar.cfg"
 var selected_avatar := 0
 var choosing := false
@@ -1224,15 +1228,38 @@ func _physics_process(delta: float) -> void:
     player.velocity.x = move_toward(player.velocity.x,direction.x * speed,delta * 18.0)
     player.velocity.z = move_toward(player.velocity.z,direction.z * speed,delta * 18.0)
     var jump := Input.is_physical_key_pressed(KEY_SPACE)
-    if player.is_on_floor() and jump and not was_jump and crouch_ratio < .28:
-        player.velocity.y = 3.8
+    var on_floor := player.is_on_floor()
+    var tap := on_floor and jump and not was_jump and crouch_ratio < .28
+    var authored_jump := gait_ready and active_anim.has_animation(&"garage_motion/JumpAir")
+    player.velocity.y = -.5 if on_floor else maxf(-14.0,player.velocity.y-9.8*delta)
+    if not authored_jump:
+        if tap: player.velocity.y=3.8
     else:
-        player.velocity.y = -.5 if player.is_on_floor() else maxf(-14.0,player.velocity.y-9.8*delta)
+        jump_clock=maxf(0.0,jump_clock-delta)
+        if tap and jump_stage in [0,3]:
+            jump_stage=1
+            jump_clock=.115
+            jump_facing=atan2(direction.x,direction.z) if direction.length_squared()>.04 else yaw+PI
+        if jump_stage==1:
+            if not on_floor:
+                jump_stage=2
+            elif jump_clock<=0.0:
+                player.velocity.y=3.8
+                jump_stage=2
+        elif jump_stage==3 and jump_clock<=0.0:
+            jump_stage=0
     was_jump = jump
     player.move_and_slide()
     if gait_ready:
         gait_velocity=player.get_real_velocity()*Vector3(1,0,1)
         gait_sprint=sprint
+    if authored_jump:
+        if player.is_on_floor() and jump_stage==2:
+            jump_stage=3
+            jump_clock=.215
+        elif not on_floor and not player.is_on_floor() and jump_stage in [0,3] and player.velocity.y<-.85:
+            jump_stage=2
+            jump_facing=active_skin.rotation.y
     if is_instance_valid(active_skin): stance_ratio(active_skin,0.0 if gait_ready else crouch_ratio)
     if motion_ready and not third_person:
         var local_velocity := player.velocity.rotated(Vector3.UP,-yaw)
@@ -1244,6 +1271,8 @@ func _physics_process(delta: float) -> void:
         if motion.step_crossed:
             link("footstep")
         if motion.landed: pass
+        if authored_jump and jump_stage>0:
+            play_avatar_clip(_jump_motion(jump_stage),gait_velocity.length())
     else:
         update_perspective(delta)
 
@@ -1521,6 +1550,8 @@ func select_avatar(index: int) -> void:
     active_skin = avatar_pool[selected_avatar]
     active_anim = avatar_animators[selected_avatar]
     gait_ready = is_instance_valid(active_anim) and active_anim.has_animation(&"garage_motion/CrouchWalk")
+    jump_stage=0
+    jump_clock=0.0
     active_skin.rotation.y = 0.0
     active_skin.process_mode = Node.PROCESS_MODE_INHERIT
     active_skin.show()
@@ -1556,6 +1587,26 @@ func _gait_state(speed: float, crouch: float, sprinting: bool) -> StringName:
     if crouch>.48: return &"CrouchWalk"
     return &"Run" if sprinting and speed>1.68 else &"Walk"
 
+static func _play_motion_transition(anim: AnimationPlayer, clip: StringName, blend: float) -> void:
+    var old := anim.current_animation
+    var previous: Animation = anim.get_animation(old) if not old.is_empty() and anim.has_animation(old) else null
+    var time := anim.current_animation_position if previous != null else 0.0
+    var next := anim.get_animation(clip)
+    anim.play(clip,blend)
+    if previous==null or not previous.has_meta("gait_contacts") or not next.has_meta("gait_contacts"): return
+    var old_contacts: PackedFloat32Array=previous.get_meta("gait_contacts")
+    var next_contacts: PackedFloat32Array=next.get_meta("gait_contacts")
+    var side := -1
+    var since := INF
+    for i in range(2):
+        if old_contacts[i]<0.0 or next_contacts[i]<0.0: continue
+        var age:=fposmod(time-old_contacts[i],previous.length)
+        if age<since:
+            since=age
+            side=i
+    if side>=0:
+        anim.seek(fposmod(next_contacts[side]+since*next.length/previous.length,next.length),false)
+
 func play_avatar_clip(clip: StringName, ground_speed: float = 0.0) -> void:
     if not is_instance_valid(active_anim): return
     var resolved:=_motion_clip(active_anim,clip)
@@ -1563,8 +1614,11 @@ func play_avatar_clip(clip: StringName, ground_speed: float = 0.0) -> void:
     if gait_ready and (String(resolved).contains("Crouch") != String(active_clip).contains("Crouch")): blend=.23
     if resolved!=active_clip and active_anim.has_animation(resolved):
         active_clip=resolved
-        active_anim.get_animation(resolved).loop_mode=Animation.LOOP_LINEAR
-        active_anim.play(resolved,blend)
+        if String(clip).begins_with("Jump"):
+            blend=.065
+        else:
+            active_anim.get_animation(resolved).loop_mode=Animation.LOOP_LINEAR
+        _play_motion_transition(active_anim,resolved,blend)
     if gait_ready:
         active_anim.speed_scale=_gait_rate(active_anim,resolved,active_skin,ground_speed)
         return
@@ -1595,6 +1649,9 @@ func toggle_perspective() -> void:
     active_skin.visible = third_person
     update_perspective(0.0)
 
+static func _jump_motion(stage: int) -> StringName:
+    return [&"Idle",&"JumpPrep",&"JumpAir",&"JumpLand"][stage]
+
 func update_perspective(delta: float) -> void:
     if not third_person:
         view.position = Vector3(0,1.58,0)
@@ -1615,8 +1672,9 @@ func update_perspective(delta: float) -> void:
         if gait_ready:
             var speed := gait_velocity.length()
             var target_yaw := atan2(gait_velocity.x,gait_velocity.z) if speed>.19 else yaw+PI
+            if jump_stage>0: target_yaw=jump_facing
             active_skin.rotation.y = lerp_angle(active_skin.rotation.y,target_yaw,1.0-exp(-delta*16.0)) if delta>0 else target_yaw
-            play_avatar_clip(_gait_state(speed,crouch_ratio,gait_sprint),speed)
+            play_avatar_clip(_jump_motion(jump_stage) if jump_stage>0 else _gait_state(speed,crouch_ratio,gait_sprint),speed)
             return
         active_skin.rotation.y = lerp_angle(active_skin.rotation.y,yaw+PI,minf(delta*13.0,1.0)) if delta > 0.0 else yaw+PI
         var moving := Vector2(player.velocity.x,player.velocity.z).length()>.28
@@ -2061,6 +2119,25 @@ func set_office_user(id: String) -> void:
     if office_screen_mat != null:
         office_screen_mat.emission_energy_multiplier = .42 if id.is_empty() else .95
 
+func _remote_jump(peer: Node3D, goal: Dictionary, delta: float) -> int:
+    var target_y: float=goal.pos.y
+    var floor_y := float(peer.get_meta("gait_floor_y",target_y))
+    var phase := int(peer.get_meta("gait_jump",0))
+    var left := maxf(0.0,float(peer.get_meta("gait_jump_left",0.0))-delta)
+    if target_y-floor_y>.12:
+        phase=2
+    elif phase==2 and peer.position.y-float(peer.get_meta("gait_floor_offset",0.0))-floor_y<.12:
+        phase=3
+        left=.215
+    elif phase==3 and left<=0.0:
+        phase=0
+    if phase==0:
+        floor_y=lerpf(floor_y,target_y,1.0-exp(-delta*6.0))
+    peer.set_meta("gait_floor_y",floor_y)
+    peer.set_meta("gait_jump",phase)
+    peer.set_meta("gait_jump_left",left)
+    return phase
+
 func render_peers(delta: float) -> void:
     for id: String in peer_goal:
         var goal: Dictionary = peer_goal[id]
@@ -2077,8 +2154,9 @@ func render_peers(delta: float) -> void:
             var facing := atan2(step.x,step.z) if goal.walk and raw_speed>.16 else float(goal.yaw)
             peer.rotation.y=lerp_angle(peer.rotation.y,facing,1.0-exp(-delta*16.0))
             var request := _gait_state(speed if goal.walk else 0.0,float(goal.crouch),goal.run)
-            var gait_clip := _motion_clip(gait_anim,request)
-            if gait_anim.current_animation!=gait_clip: gait_anim.play(gait_clip,.22)
+            var air := _remote_jump(peer,goal,delta) if gait_anim.has_animation(&"garage_motion/JumpAir") else 0
+            var gait_clip := _motion_clip(gait_anim,_jump_motion(air) if air>0 else request)
+            if gait_anim.assigned_animation!=gait_clip: _play_motion_transition(gait_anim,gait_clip,.09 if air>0 else .16)
             gait_anim.speed_scale=_gait_rate(gait_anim,gait_clip,peer,speed)
             stance_ratio(peer,.46 if id == office_user else 0.0,clampf(delta*12,0,1))
             continue

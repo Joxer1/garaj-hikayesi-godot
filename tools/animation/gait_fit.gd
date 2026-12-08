@@ -28,7 +28,7 @@ static func _rotate(r: Skeleton3D, bone: int, turn: Quaternion) -> void:
     var old := r.get_bone_pose_rotation(bone)
     r.set_bone_pose_rotation(bone,(parent_q.inverse()*turn*parent_q*old).normalized())
 
-static func _leg(r: Skeleton3D, side: String, goal: Vector3, foot_rotation: Quaternion) -> void:
+static func _leg(r: Skeleton3D, side: String, goal: Vector3, foot_rotation: Quaternion, animated_pole: bool = false) -> void:
     var upper := _resolve(r,"thigh_"+side)
     var knee := _resolve(r,"calf_"+side)
     var foot := _resolve(r,"foot_"+side)
@@ -41,6 +41,10 @@ static func _leg(r: Skeleton3D, side: String, goal: Vector3, foot_rotation: Quat
     if dir.is_zero_approx(): return
     var d := clampf(a.distance_to(goal),absf(l-m)+.005,l+m-.004)
     var pole := Vector3(.10 if side=="l" else -.10,0,1)
+    if animated_pole:
+        var natural := b-a
+        var bend := natural-dir*natural.dot(dir)
+        if bend.length_squared()>.0005: pole=bend.normalized()
     pole = (pole-dir*pole.dot(dir)).normalized()
     var x := (l*l-m*m+d*d)/(2*d)
     var joint := a+dir*x+pole*sqrt(maxf(0,l*l-x*x))
@@ -66,6 +70,7 @@ static func bake(r: Skeleton3D, source: Animation, idle: Animation, path: NodePa
     var previous_ankle: Array[float]=[]
     var samples: Array[float]=[]
     var last_time := 0.0
+    var contact: Array[float]=[-1.0,-1.0]
     for i in range(source.get_track_count()):
         var name_ := String(source.track_get_path(i).get_subname(0))
         mapping.append(Vector3i(_resolve(r,name_),i,_track(out,path,name_,Animation.TYPE_ROTATION_3D)))
@@ -102,6 +107,17 @@ static func bake(r: Skeleton3D, source: Animation, idle: Animation, path: NodePa
         var drop := clampf(ref+jump-sf,-.16,.095)
         var final := r.get_bone_pose_position(hips)+r.get_bone_global_pose(r.get_bone_parent(hips)).basis.inverse()*Vector3.UP*drop
         r.set_bone_pose_position(hips,final)
+        if moving:
+            for side in SIDES:
+                var foot := _resolve(r,"foot_"+side)
+                var pose := r.get_bone_global_pose(foot)
+                var diff := sole(r,side).y-ref
+                # Avoid forcing the swing foot down; affect only contact frames.
+                var flatten := 1.0-smoothstep(.018,.070,diff)
+                if diff<-.003 or (diff>.004 and flatten>.1):
+                    var goal := pose.origin+Vector3.UP*clampf(-diff*flatten,-.030,.048)
+                    _leg(r,side,goal,pose.basis.orthonormalized().get_rotation_quaternion(),not crouch)
+
         var feet: Array[Vector3]=[sole(r,"l"),sole(r,"r")]
         var ankles: Array[float]=[r.get_bone_global_pose(_resolve(r,"foot_l")).origin.z,r.get_bone_global_pose(_resolve(r,"foot_r")).origin.z]
         if not previous.is_empty() and moving:
@@ -109,6 +125,10 @@ static func bake(r: Skeleton3D, source: Animation, idle: Animation, path: NodePa
                 if maxf(feet[i].y,previous[i].y)<ref+.038:
                     var backward := (previous_ankle[i]-ankles[i])/(t-last_time)
                     if backward>.20 and backward<8.0: samples.append(backward)
+        if moving and not previous.is_empty():
+            for i in range(2):
+                if contact[i]<0.0 and feet[i].y<=ref+.030 and previous[i].y>ref+.030:
+                    contact[i]=t
         previous=feet
         previous_ankle=ankles
         last_time=t
@@ -119,4 +139,5 @@ static func bake(r: Skeleton3D, source: Animation, idle: Animation, path: NodePa
     samples.sort()
     var default_speed := 1.20 if crouch else (3.0 if running else 1.8)
     out.set_meta("gait_speed",samples[int(samples.size()*.65)] if samples.size()>5 else default_speed)
+    if moving: out.set_meta("gait_contacts",PackedFloat32Array(contact))
     return out

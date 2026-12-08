@@ -1,7 +1,7 @@
 config_version=5
 [application]
 config/name="Garaj Hikâyesi | Görsel Laboratuvar"
-config/version="0.5.18"
+config/version="0.5.19"
 run/main_scene="res://studio.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 [display]
